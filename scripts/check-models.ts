@@ -8,22 +8,45 @@ if (!file) {
 }
 
 const env = parseEnv(readFileSync(file, 'utf8'))
-const red = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg=='
-const messages = [{ role: 'user', content: [
-  { type: 'text', text: 'Look at the image. Call record_color with its dominant color (red or blue).' },
-  { type: 'image_url', image_url: { url: red } }
-] }]
-const tools = [{ type: 'function', function: {
-  name: 'record_color', description: 'Record the image color',
-  parameters: { type: 'object', properties: { color: { type: 'string', enum: ['red', 'blue'] } }, required: ['color'] }
-} }]
+const red =
+  'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAKElEQVR4nO3NsQ0AAAzCMP5/un0CNkuZ41wybXsHAAAAAAAAAAAAxR4yw/wuPL6QkAAAAABJRU5ErkJggg=='
+const messages = [
+  {
+    role: 'user',
+    content: [
+      {
+        type: 'text',
+        text: 'Look at the image. Call record_color with its dominant color (red or blue).',
+      },
+      { type: 'image_url', image_url: { url: red } },
+    ],
+  },
+]
+const tools = [
+  {
+    type: 'function',
+    function: {
+      name: 'record_color',
+      description: 'Record the image color',
+      parameters: {
+        type: 'object',
+        properties: { color: { type: 'string', enum: ['red', 'blue'] } },
+        required: ['color'],
+      },
+    },
+  },
+]
 
 for (const provider of ['Gemini', 'OpenRouter']) {
   const gemini = provider === 'Gemini'
   const key = env[gemini ? 'GEMINI_API_KEY' : 'OPENROUTER_API_KEY']
-  const models = [...new Set(gemini
-    ? [env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODEL]
-    : [env.OPENROUTER_MODEL, env.OPENROUTER_FALLBACK_MODEL])]
+  const models = [
+    ...new Set(
+      gemini
+        ? [env.GEMINI_MODEL, env.GEMINI_FALLBACK_MODEL]
+        : [env.OPENROUTER_MODEL, env.OPENROUTER_FALLBACK_MODEL],
+    ),
+  ]
   const base = gemini
     ? 'https://generativelanguage.googleapis.com/v1beta/openai'
     : 'https://openrouter.ai/api/v1'
@@ -42,7 +65,9 @@ for (const provider of ['Gemini', 'OpenRouter']) {
     }
     const { data } = await list.json()
     for (const model of models) {
-      const configured = data.find((item: { id: string }) => [model, 'models/' + model].includes(item.id))
+      const configured = data.find((item: { id: string }) =>
+        [model, 'models/' + model].includes(item.id),
+      )
       if (!model || !configured) {
         console.error(provider + ': configured model missing from catalog: ' + (model || '(empty)'))
         process.exitCode = 1
@@ -60,9 +85,16 @@ for (const provider of ['Gemini', 'OpenRouter']) {
       }
       try {
         const result = await fetch(base + '/chat/completions', {
-          method: 'POST', headers, signal: AbortSignal.timeout(30000),
-          body: JSON.stringify({ model, messages, tools, tool_choice: 'required',
-            ...(gemini ? {} : { provider: { data_collection: 'deny' } }) })
+          method: 'POST',
+          headers,
+          signal: AbortSignal.timeout(30000),
+          body: JSON.stringify({
+            model,
+            messages,
+            tools,
+            tool_choice: 'required',
+            ...(gemini ? {} : { provider: { data_collection: 'deny' } }),
+          }),
         })
         if (!result.ok) {
           console.error(provider + ' ' + model + ': probe HTTP ' + result.status)
@@ -83,16 +115,26 @@ for (const provider of ['Gemini', 'OpenRouter']) {
       }
     }
     if (process.exitCode) {
-      const candidates = data.filter((item: {
-        id: string
-        architecture?: { input_modalities?: string[] }
-        supported_parameters?: string[]
-      }) => gemini
-        ? /^gemini-.*flash/.test(item.id)
-        : item.id.endsWith(':free') && item.architecture?.input_modalities?.includes('image')
-          && item.supported_parameters?.includes('tools'))
-      console.log(provider + ' catalog candidates: ' + candidates.slice(0, 10)
-        .map((item: { id: string }) => item.id).join(', '))
+      const candidates = data.filter(
+        (item: {
+          id: string
+          architecture?: { input_modalities?: string[] }
+          supported_parameters?: string[]
+        }) =>
+          gemini
+            ? /^gemini-.*flash/.test(item.id)
+            : item.id.endsWith(':free') &&
+              item.architecture?.input_modalities?.includes('image') &&
+              item.supported_parameters?.includes('tools'),
+      )
+      console.log(
+        provider +
+          ' catalog candidates: ' +
+          candidates
+            .slice(0, 10)
+            .map((item: { id: string }) => item.id)
+            .join(', '),
+      )
     }
   } catch {
     console.error(provider + ': model catalog request failed')

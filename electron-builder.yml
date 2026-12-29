@@ -10,6 +10,10 @@ files:
   - '!**/*.sqlite*'
   - '!**/*.log'
   - '!**/screenshots/**'
+  - '!**/node_modules/@fugood/*-cuda/**'
+  - '!**/node_modules/@fugood/*-vulkan/**'
+  - '!**/node_modules/@fugood/*-snapdragon/**'
+npmRebuild: false
 asarUnpack:
   - '**/*.node'
   - '**/node_modules/playwright*/**'
@@ -24,7 +28,7 @@ extraResources:
 win:
   target: nsis
   icon: build/icon.ico
-  signAndEditExecutable: false
+  signAndEditExecutable: true
 nsis:
   oneClick: false
   perMachine: false
