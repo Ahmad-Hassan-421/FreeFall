@@ -1,4 +1,5 @@
 import { app } from 'electron'
+import { createRequire } from 'node:module'
 import type { AppUpdater } from 'electron-updater'
 import type { UpdateState } from '../shared/contracts'
 
@@ -17,7 +18,9 @@ export class Updates {
   private async client() {
     if (!this.available) throw new Error('In-app updates are available in the installed Windows build.')
     if (this.updater) return this.updater
-    const { autoUpdater } = await import('electron-updater')
+    // The updater singleton is a lazy CommonJS getter, so it is not a named ESM export.
+    const require = createRequire(import.meta.url)
+    const { autoUpdater } = require('electron-updater') as typeof import('electron-updater')
     autoUpdater.logger = null
     autoUpdater.autoDownload = false
     autoUpdater.autoInstallOnAppQuit = false

@@ -4,7 +4,7 @@ FreeFall is a local desktop assistant for Windows and macOS. Click the floating 
 
 ## Install on Windows
 
-1. Run `FreeFall Setup 0.2.0.exe` and finish the installer. This build is unsigned. Windows may ask you to review it before running it.
+1. Run `FreeFall Setup 0.2.1.exe` and finish the installer. This build is unsigned. Windows may ask you to review it before running it.
 2. Open **FreeFall** from the desktop shortcut or the Start menu. The round FreeFall logo sits at the edge of the desktop. Drag it to another edge if you prefer.
 3. In setup, choose **Import keys from my .env file** and select your existing `.env.txt` or `.env` in the project folder. You can also paste your Gemini and OpenRouter keys individually.
 4. Read the privacy notice and choose whether FreeFall starts at Windows sign-in. Launch at sign-in is enabled by default and can be changed under **Settings → Desktop widget**.
@@ -14,7 +14,7 @@ If you hid the widget, click the FreeFall icon in the Windows notification area 
 
 ## Update inside FreeFall
 
-Install version 0.2.0 once to add the updater. In later versions, open **Settings → Updates**, choose **Check for updates**, then **Download update** and **Restart and install**. Updates use FreeFall’s public GitHub Releases and keep your local profile. Current Windows builds use the NSIS installer.
+Install version 0.2.1 once to add the updater. In later versions, open **Settings → Updates**, choose **Check for updates**, then **Download update** and **Restart and install**. Updates use FreeFall’s public GitHub Releases and keep your local profile. Current Windows builds use the NSIS installer.
 
 Turning FreeFall off exits every FreeFall process. The optional sign-in setting controls whether it starts again after a Windows sign-in. Use the desktop shortcut to reopen it during the current session.
 
