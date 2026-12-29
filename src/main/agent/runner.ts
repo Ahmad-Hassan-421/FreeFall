@@ -6,6 +6,7 @@ import type { Message, ModelRoute, ToolSpec } from '../ai/client'
 import type { Router } from '../ai/router'
 import type { Storage } from '../storage'
 import { friendlyError, type RegisteredTool, type RequestApproval, type ToolOutput } from './safety'
+import type { DirectCommand } from './direct'
 
 type Decision = Awaited<ReturnType<RequestApproval>>
 type RunUpdate = {
@@ -42,6 +43,7 @@ export class Runner {
   private pending?: { id: string; resolve: (decision: Decision) => void; createdAt: number }
   private active?: Conversation
   private route?: ModelRoute
+  private specs?: ToolSpec[]
 
   constructor(
     private readonly storage: Storage,
@@ -181,11 +183,11 @@ export class Runner {
       const text = this.storage.clean(friendlyError(error))
       action.result = this.storage.updateAction(action.id, text)
       signal.throwIfAborted()
-      return { text }
+      return { text, failed: true }
     }
   }
 
-  async run(text: string) {
+  async run(text: string, direct?: DirectCommand) {
     if (this.controller) throw new Error('Stop the current task before starting another.')
     const settings = this.storage.settings
     const controller = new AbortController()
@@ -197,14 +199,20 @@ export class Runner {
     let final = ''
     let status: Conversation['status'] = 'error'
     try {
-      const specs: ToolSpec[] = this.tools.map((tool) => ({
+      if (direct) {
+        const result = await this.invoke(direct.name, JSON.stringify(direct.input), signal)
+        final = result.text
+        status = result.failed ? 'error' : 'complete'
+        return
+      }
+      const specs = (this.specs ??= this.tools.map((tool) => ({
         type: 'function',
         function: {
           name: tool.name,
           description: tool.description,
           parameters: toolParameters(tool.schema),
         },
-      }))
+      })))
       const messages: Message[] = [
         { role: 'system', content: this.prompt() },
         { role: 'user', content: active.text },

@@ -1,72 +1,38 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
-import { motion } from 'framer-motion'
-import { api, ApprovalCard, Badge, Brand, providerName, states, type Shared } from './common'
-import { useVoice } from './voice'
+import { api, ApprovalCard, Badge, Brand, states, type Shared } from './common'
 import logo from './assets/logo.webp'
 
-type FloatingProps = Shared & { onError: (value: string) => void }
-export function Widget({ state, send, error, onError }: FloatingProps) {
-  const press = useRef<{
-    x: number
-    y: number
-    dragged: boolean
-    held: boolean
-    timer?: ReturnType<typeof setTimeout>
-  } | null>(null)
-  const voice = useVoice(api, state.status === 'listening', onError)
+export function Widget({ state, send }: Shared) {
+  const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const down = (event: PointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0) return
     event.currentTarget.setPointerCapture(event.pointerId)
-    const start = {
-      x: event.screenX,
-      y: event.screenY,
-      dragged: false,
-      held: false,
-      timer: undefined as ReturnType<typeof setTimeout> | undefined,
-    }
-    press.current = start
-    if (state.settings.voiceEnabled && !['working', 'needs-you'].includes(state.status))
-      start.timer = setTimeout(() => {
-        if (!start.dragged) {
-          start.held = true
-          void voice.begin()
-        }
-      }, 410)
-    void send({ type: 'drag', stage: 'start', x: start.x, y: start.y })
+    drag.current = { x: event.screenX, y: event.screenY, moved: false }
+    void send({ type: 'drag', stage: 'start', x: event.screenX, y: event.screenY })
   }
   const move = (event: PointerEvent<HTMLButtonElement>) => {
-    const start = press.current
-    if (!start || start.held) return
-    if (Math.hypot(start.x - event.screenX, start.y - event.screenY) > 5) start.dragged = true
-    if (!start.dragged) return
-    clearTimeout(start.timer)
+    const start = drag.current
+    if (!start || (!start.moved && Math.hypot(start.x - event.screenX, start.y - event.screenY) < 5))
+      return
+    start.moved = true
     void send({ type: 'drag', stage: 'move', x: event.screenX, y: event.screenY })
   }
-  const up = (event: PointerEvent<HTMLButtonElement>, cancelled = false) => {
-    const start = press.current
-    press.current = null
+  const end = (event: PointerEvent<HTMLButtonElement>, cancelled = false) => {
+    const start = drag.current
+    drag.current = null
     if (!start) return
-    clearTimeout(start.timer)
     void send({ type: 'drag', stage: 'end', x: event.screenX, y: event.screenY })
-    if (start.held) void voice.release(!cancelled)
-    else if (!cancelled && !start.dragged) void send({ type: 'toggle' })
+    if (!start.moved && !cancelled) void send({ type: 'toggle' })
   }
-  const tooltip =
-    error ||
-    states[state.status] +
-      ' · ' +
-      providerName(state.provider ?? state.settings.provider) +
-      (state.failsafe ? ' (failsafe)' : '') +
-      (state.status === 'error' || state.status === 'working' ? ' · ' + state.label : '')
   return (
     <button
       className={'widget widget-' + state.status}
       aria-label={'FreeFall widget · ' + states[state.status]}
-      title={tooltip}
+      title="Open FreeFall"
       onPointerDown={down}
       onPointerMove={move}
-      onPointerUp={up}
-      onPointerCancel={(event) => up(event, true)}
+      onPointerUp={end}
+      onPointerCancel={(event) => end(event, true)}
       onClick={(event) => {
         if (event.detail === 0) void send({ type: 'toggle' })
       }}
@@ -75,26 +41,13 @@ export function Widget({ state, send, error, onError }: FloatingProps) {
         void send({ type: 'menu' })
       }}
     >
-      <motion.span
-        className="widget-ring"
-        animate={
-          state.status === 'working'
-            ? { rotate: 360 }
-            : state.status === 'listening'
-              ? { scale: [1, 1.04 + voice.level * 0.2, 1], opacity: [0.65, 1, 0.65] }
-              : { rotate: 0, scale: 1 }
-        }
-        transition={
-          state.status === 'working' || state.status === 'listening'
-            ? { repeat: Infinity, duration: 1.65, ease: 'linear' }
-            : { duration: 0.25 }
-        }
-      />
+      <span className="widget-ring" aria-hidden="true" />
       <img src={logo} draggable={false} alt="" />
-      <span className="widget-dot" />
+      <span className="widget-dot" aria-hidden="true" />
     </button>
   )
 }
+
 export function StatusBubble({ state, send }: Shared) {
   return (
     <div className="status-bubble">
@@ -107,18 +60,26 @@ export function StatusBubble({ state, send }: Shared) {
     </div>
   )
 }
-export function Command({ state, send, error, onError }: FloatingProps) {
+
+export function Command({ state, send, error }: Shared) {
   const [text, setText] = useState('')
+  const [hint, setHint] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const voice = useVoice(api, state.status === 'listening', onError)
-  const busy = ['working', 'listening', 'needs-you'].includes(state.status)
+  const busy = state.status === 'working'
   const submit = async (event: FormEvent) => {
     event.preventDefault()
-    if (text.trim() && (await send({ type: 'start', text: text.trim() }))) setText('')
+    if (!text.trim()) return
+    setHint('')
+    if (await send({ type: busy ? 'redirect-task' : 'start', text: text.trim() })) setText('')
   }
   useEffect(() => {
-    if (!busy) input.current?.focus()
-  }, [busy])
+    if (!state.approval) input.current?.focus()
+  }, [state.approval])
+  const dictate = async () => {
+    input.current?.focus()
+    const result = await api.request({ type: 'dictate' })
+    setHint(result.ok ? (result.text ?? '') : result.error)
+  }
   return (
     <main
       className="command"
@@ -126,16 +87,31 @@ export function Command({ state, send, error, onError }: FloatingProps) {
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !state.approval) {
           event.preventDefault()
-          void send({ type: 'hide-command' })
+          void send({ type: busy ? 'stop' : 'hide-command' })
         }
       }}
     >
       <header className="command-header">
         <Brand small />
-        <Badge state={state} />
+        {state.provider ? (
+          <Badge state={state} />
+        ) : (
+          <span className="command-local">
+            <i /> Local
+          </span>
+        )}
+        <button
+          className="icon-button"
+          aria-label="Turn off FreeFall"
+          title="Turn off FreeFall"
+          onClick={() => void send({ type: 'power-off' })}
+        >
+          ⏻
+        </button>
         <button
           className="icon-button"
           aria-label="Close command box"
+          title="Hide command box"
           onClick={() => void send({ type: 'hide-command' })}
         >
           ×
@@ -145,12 +121,7 @@ export function Command({ state, send, error, onError }: FloatingProps) {
         <ApprovalCard key={state.approval.id} approval={state.approval} send={send} />
       ) : (
         <>
-          {state.active?.answer && !busy && (
-            <p className={'answer' + (state.active.status === 'error' ? ' error' : '')} role="status">
-              {state.active.answer}
-            </p>
-          )}
-          {busy && (
+          {busy ? (
             <div className="live" role="status">
               <div className="live-title">
                 <i className="live-dot" />
@@ -162,66 +133,77 @@ export function Command({ state, send, error, onError }: FloatingProps) {
                 ))}
               </ul>
             </div>
+          ) : state.active?.answer ? (
+            <p className={'answer' + (state.active.status === 'error' ? ' error' : '')} role="status">
+              {state.active.answer}
+            </p>
+          ) : (
+            <div className="command-heading">
+              <h1>What can I help with?</h1>
+            </div>
           )}
           <form className="composer" onSubmit={(event) => void submit(event)}>
             <input
               ref={input}
               value={text}
-              onChange={(event) => setText(event.target.value)}
+              onChange={(event) => {
+                setText(event.target.value)
+                setHint('')
+              }}
               maxLength={12000}
-              placeholder={state.status === 'listening' ? 'Listening…' : 'Ask FreeFall to do something'}
+              placeholder={busy ? 'Change direction…' : 'Open an app, find a file, or ask a question'}
               aria-label="Task"
-              disabled={busy}
             />
             {state.settings.voiceEnabled && (
               <button
                 type="button"
-                className={'icon-button mic' + (voice.recording ? ' recording' : '')}
-                aria-label="Hold to speak"
-                title="Hold to speak"
-                disabled={busy && state.status !== 'listening'}
-                onPointerDown={(event) => {
-                  event.currentTarget.setPointerCapture(event.pointerId)
-                  void voice.begin()
-                }}
-                onPointerUp={() => void voice.release(true)}
-                onPointerCancel={() => void voice.release(false)}
-                onKeyDown={(event) => {
-                  if (event.key === ' ' && !event.repeat) {
-                    event.preventDefault()
-                    void voice.begin()
-                  }
-                }}
-                onKeyUp={(event) => {
-                  if (event.key === ' ') {
-                    event.preventDefault()
-                    void voice.release(true)
-                  }
-                }}
+                className="icon-button mic"
+                aria-label="Dictate a command"
+                title={state.platform === 'win32' ? 'Windows voice typing' : 'System dictation'}
+                onClick={() => void dictate()}
               >
                 <span className="mic-shape" />
               </button>
             )}
-            {busy ? (
+            {busy && (
               <button type="button" className="danger" onClick={() => void send({ type: 'stop' })}>
                 Stop
               </button>
-            ) : (
-              <button
-                className="primary send"
-                type="submit"
-                aria-label="Send command"
-                disabled={!text.trim()}
-              >
-                ↑
-              </button>
             )}
+            <button
+              className="primary send"
+              type="submit"
+              aria-label={busy ? 'Redirect task' : 'Send command'}
+              disabled={!text.trim()}
+            >
+              ↑
+            </button>
           </form>
+          {!busy && !state.active?.answer && (
+            <div className="command-quick" aria-label="Quick actions">
+              <button onClick={() => void send({ type: 'start', text: 'Open my default browser' })}>
+                <span aria-hidden="true">↗</span> Browser
+              </button>
+              <button
+                onClick={() =>
+                  void send({
+                    type: 'start',
+                    text: 'Take a screenshot of my primary display and briefly describe the screen. Do not interact.',
+                  })
+                }
+              >
+                <span aria-hidden="true">⌗</span> On my screen
+              </button>
+              <button onClick={() => void send({ type: 'start', text: 'What time is it?' })}>
+                <span aria-hidden="true">◷</span> Time
+              </button>
+            </div>
+          )}
         </>
       )}
-      {error && (
-        <p className="inline-error" role="alert">
-          {error}
+      {(error || hint) && (
+        <p className={error ? 'inline-error' : 'muted small'} role={error ? 'alert' : undefined}>
+          {error || hint}
         </p>
       )}
       <footer className="command-footer">

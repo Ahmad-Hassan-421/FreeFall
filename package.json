@@ -1,7 +1,7 @@
 {
   "name": "freefall",
   "productName": "FreeFall",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "A desktop assistant with a floating widget and local controls.",
   "author": "Ahmad Hassan",
   "private": true,
@@ -24,10 +24,10 @@
     "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never"
   },
   "dependencies": {
-    "@fugood/whisper.node": "1.2.0-rc.4",
+    "@nut-tree-fork/libnut": "4.2.6",
     "better-sqlite3": "^13.2.0",
     "dotenv": "^17.4.0",
-    "framer-motion": "^12.0.0",
+    "electron-updater": "^6.8.11",
     "ipaddr.js": "^2.3.0",
     "mammoth": "^1.11.0",
     "openai": "^6.0.0",
@@ -35,8 +35,7 @@
     "playwright": "^1.61.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
-    "zod": "^4.6.7",
-    "@nut-tree-fork/libnut": "4.2.6"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",

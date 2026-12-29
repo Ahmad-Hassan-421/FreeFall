@@ -57,7 +57,52 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
   return (
     <div className="settings">
       <section className="surface">
+        <h2>Updates</h2>
+        <div className="install-row">
+          <div>
+            <strong>FreeFall {state.update.version}</strong>
+            <p role="status">
+              {state.update.detail ??
+                {
+                  idle: 'Check GitHub for a new version.',
+                  checking: 'Checking for updates…',
+                  current: 'You have the latest version.',
+                  available: 'Version ' + state.update.available + ' is available.',
+                  downloading: 'Downloading ' + (state.update.progress ?? 0) + '%',
+                  ready: 'Version ' + state.update.available + ' is ready to install.',
+                  error: 'Could not check for updates.',
+                  unavailable: 'Available in the installed Windows build.',
+                }[state.update.phase]}
+            </p>
+          </div>
+          {state.update.phase === 'available' ? (
+            <button className="primary" onClick={() => void send({ type: 'download-update' })}>
+              Download update
+            </button>
+          ) : state.update.phase === 'ready' ? (
+            <button className="primary" onClick={() => void send({ type: 'install-update' })}>
+              Restart and install
+            </button>
+          ) : (
+            <button
+              disabled={['checking', 'downloading', 'unavailable'].includes(state.update.phase)}
+              onClick={() => void send({ type: 'check-update' })}
+            >
+              Check for updates
+            </button>
+          )}
+        </div>
+        {state.update.phase === 'downloading' && (
+          <progress aria-label="Update download progress" max={100} value={state.update.progress} />
+        )}
+      </section>
+      <section className="surface">
         <h2>AI providers</h2>
+        <Toggle
+          label="Prefer faster responses"
+          checked={settings.fastResponses}
+          onChange={(value) => update({ fastResponses: value })}
+        />
         <label className="field">
           Provider order
           <select
@@ -101,11 +146,6 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
           checked={settings.launchAtLogin}
           onChange={(value) => update({ launchAtLogin: value })}
         />
-        <Toggle
-          label="Start ready for commands"
-          checked={settings.startOn}
-          onChange={(value) => update({ startOn: value })}
-        />
         <div className="form-grid">
           <label>
             Widget size
@@ -131,6 +171,38 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
             </select>
           </label>
         </div>
+        <div className="form-grid">
+          <label>
+            Command shortcut
+            <select
+              value={settings.shortcutStyle}
+              onChange={(event) =>
+                update({ shortcutStyle: event.target.value as Settings['shortcutStyle'] })
+              }
+            >
+              <option value="shift">{state.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Shift+Space</option>
+              <option value="alt">{state.platform === 'darwin' ? 'Cmd' : 'Ctrl'}+Alt+Space</option>
+            </select>
+          </label>
+          <label>
+            Desktop action speed
+            <select
+              value={settings.actionSpeed}
+              onChange={(event) =>
+                update({ actionSpeed: event.target.value as Settings['actionSpeed'] })
+              }
+            >
+              <option value="deliberate">Deliberate</option>
+              <option value="balanced">Balanced</option>
+              <option value="fast">Fast</option>
+            </select>
+          </label>
+        </div>
+        <Toggle
+          label="Speak completed replies"
+          checked={settings.spokenReplies}
+          onChange={(value) => update({ spokenReplies: value })}
+        />
         <div className="shortcuts">
           <span>
             Open command box <kbd>{state.shortcut}</kbd>
@@ -138,49 +210,6 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
           <span>
             Stop immediately <kbd>{state.killShortcut}</kbd> or Esc twice
           </span>
-        </div>
-      </section>
-      <section className="surface">
-        <h2>Browser and voice</h2>
-        <div className="install-row">
-          <div>
-            <strong>Dedicated browser</strong>
-            <p>
-              {state.browserProgress ??
-                (state.browserReady ? 'Chromium installed' : 'Install Chromium to use website tools.')}
-            </p>
-          </div>
-          <button
-            disabled={state.browserReady || Boolean(state.browserProgress)}
-            onClick={() => void send({ type: 'install-browser' })}
-          >
-            Install Chromium
-          </button>
-        </div>
-        <Toggle
-          label="Push-to-talk voice"
-          checked={settings.voiceEnabled}
-          onChange={(value) => update({ voiceEnabled: value })}
-        />
-        <Toggle
-          label="Speak completed replies"
-          checked={settings.spokenReplies}
-          onChange={(value) => update({ spokenReplies: value })}
-        />
-        <div className="install-row">
-          <div>
-            <strong>Offline Whisper model</strong>
-            <p>
-              {state.voiceProgress ??
-                (state.voiceReady ? 'Model installed' : 'Multilingual model · 148 MB')}
-            </p>
-          </div>
-          <button
-            disabled={state.voiceReady || Boolean(state.voiceProgress)}
-            onClick={() => void send({ type: 'download-voice' })}
-          >
-            Download voice model
-          </button>
         </div>
       </section>
       <section className="surface">

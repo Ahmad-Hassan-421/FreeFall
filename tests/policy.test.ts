@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { requestSchema } from '../src/shared/contracts'
+import { directCommand } from '../src/main/agent/direct'
 import { defineTool, looksSensitive, untrusted } from '../src/main/agent/safety'
 import { publicAddress, verifyWebUrl, webUrl } from '../src/main/tools/browser/urlPolicy'
 import { pixels, contains } from '../src/main/tools/desktop/coordinates'
@@ -67,6 +68,21 @@ describe('URL policy', () => {
   })
 })
 describe('IPC and action policy', () => {
+  it('routes common Windows requests locally and leaves compound actions for planning', () => {
+    expect(directCommand('Can you open my Google Chrome?')).toEqual({
+      name: 'open_app',
+      input: { name: 'Google Chrome' },
+    })
+    expect(directCommand('Open the default browser.')).toEqual({
+      name: 'open_default_browser',
+      input: {},
+    })
+    expect(directCommand('Open example.com')).toEqual({
+      name: 'open_url',
+      input: { url: 'https://example.com' },
+    })
+    expect(directCommand('Open Chrome and send a message')).toBeUndefined()
+  })
   it('accepts the normal widget request and rejects unexpected properties and oversized payloads', () => {
     expect(requestSchema.safeParse({ type: 'start', text: 'What time is it?' }).success).toBe(true)
     expect(requestSchema.safeParse({ type: 'start', text: 'x'.repeat(12001) }).success).toBe(false)

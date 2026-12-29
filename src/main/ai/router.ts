@@ -53,14 +53,7 @@ function messagesForRoute(messages: Message[], route: ModelRoute): Message[] {
 }
 
 export function quotaDay(provider: Provider, now = Date.now()) {
-  const zone = provider === 'gemini' ? 'America/Los_Angeles' : 'UTC'
-  const localDate = (time: number) =>
-    new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-    }).format(time)
+  const localDate = (time: number) => quotaFormatter[provider].format(time)
   const today = localDate(now)
   const midnight = Date.parse(today + 'T00:00:00Z')
   let start = midnight
@@ -78,6 +71,21 @@ export function quotaDay(provider: Provider, now = Date.now()) {
       ) ?? 0
   }
   return { day: Math.floor(Date.parse(today + 'T00:00:00Z') / 86400000), start, reset }
+}
+
+const quotaFormatter = {
+  gemini: new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Los_Angeles',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }),
+  openrouter: new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'UTC',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }),
 }
 
 export class Router {
@@ -119,7 +127,12 @@ export class Router {
         provider === 'gemini'
           ? [settings.geminiModel, settings.geminiFallback]
           : [settings.openrouterModel, settings.openrouterFallback]
-      const models = preferred?.provider === provider ? [preferred.model, ...configured] : configured
+      const flashLite = 'gemini-3.5-flash-lite'
+      const prioritized =
+        provider === 'gemini' && settings.fastResponses && configured.includes(flashLite)
+          ? [flashLite, ...configured]
+          : configured
+      const models = preferred?.provider === provider ? [preferred.model, ...prioritized] : prioritized
       let quota = 0
       for (const model of new Set(models.filter(Boolean))) {
         signal.throwIfAborted()
@@ -133,6 +146,7 @@ export class Router {
             tools,
             signal,
             onText,
+            settings.fastResponses ? 12000 : 30000,
           )
           return { ...result, calls: result.calls.map((call) => ({ ...call, origin: route })) }
         } catch (error) {

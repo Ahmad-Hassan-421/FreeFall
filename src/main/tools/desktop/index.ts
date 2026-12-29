@@ -1,7 +1,8 @@
 import { desktopCapturer, nativeImage, screen, systemPreferences, type NativeImage } from 'electron'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
-import { defineTool, type Context } from '../../agent/safety'
+import { defineTool, looksSensitive, type Context } from '../../agent/safety'
+import type { Settings } from '../../../shared/contracts'
 import { contains, pixels, type Point } from './coordinates'
 
 const axis = z.number().int().min(0).max(1000)
@@ -24,8 +25,16 @@ export class Desktop {
   constructor(
     private readonly hideForCapture: <T>(run: () => Promise<T>) => Promise<T>,
     private readonly showBorder: (show: boolean) => void,
-    private readonly settings: () => { screenshotSize: number; askScreenshot: boolean },
+    private readonly settings: () => Pick<Settings, 'screenshotSize' | 'askScreenshot' | 'actionSpeed'>,
   ) {}
+
+  private timing() {
+    return {
+      deliberate: { focus: 280, event: 45 },
+      balanced: { focus: 120, event: 12 },
+      fast: { focus: 65, event: 5 },
+    }[this.settings().actionSpeed]
+  }
 
   private input() {
     this.nut ??= openNativeInput()
@@ -125,29 +134,39 @@ export class Desktop {
 
   private async perform(
     ctx: Context,
-    action: (nut: Nut, cursor: (point: Point) => void, title: string) => Promise<unknown>,
+    action: (
+      nut: Nut,
+      cursor: (point: Point) => void,
+      title: string,
+      foreground: () => void,
+    ) => Promise<unknown>,
   ) {
     if (!permissions().input) throw new Error('Allow Accessibility for FreeFall in System Settings.')
     ctx.signal.throwIfAborted()
     return this.hideForCapture(async () => {
-      await delay(120, undefined, { signal: ctx.signal })
+      await delay(this.timing().focus, undefined, { signal: ctx.signal })
       const nut = this.input()
       const window = nut.getActiveWindow()
       const title = nut.getWindowTitle(window)
       if (
-        !/^(?:calculator|calc|settings|system settings|system preferences|appearance|notepad|textedit)(?:\b|$)|(?:[-–—] notepad|[-–—] textedit)$/i.test(
+        /\b(?:google chrome|microsoft edge|firefox|brave|terminal|powershell)$/i.test(title) ||
+        !/^(?:calculator|calc|settings|system settings|system preferences|appearance|notepad|textedit|finder|file explorer|paint|photos)(?:\b|$)|[-–—] (?:notepad|textedit|paint|word|excel|powerpoint|microsoft (?:word|excel|powerpoint))$/i.test(
           title,
         )
       ) {
         throw new Error(
-          'Desktop input is available in Calculator, Settings, Notepad, and TextEdit. Bring a supported app to the foreground or use Take over.',
+          'Bring a supported desktop app to the foreground, such as Calculator, Settings, a text editor, Paint, or an Office app.',
         )
       }
-      const cursor = (point: Point) => {
-        if (this.displayIdentity() !== this.display)
-          throw new Error('Capture a fresh screenshot before using desktop coordinates.')
+      const foreground = () => {
+        ctx.signal.throwIfAborted()
         if (nut.getActiveWindow() !== window)
           throw new Error('The active app changed. Try the desktop action again.')
+      }
+      const cursor = (point: Point) => {
+        foreground()
+        if (this.displayIdentity() !== this.display)
+          throw new Error('Capture a fresh screenshot before using desktop coordinates.')
         const { width, height } = nut.getScreenSize()
         const position = pixels(point, { x: 0, y: 0, width, height })
         const bounds = nut.getWindowRect(window)
@@ -162,7 +181,7 @@ export class Desktop {
       }
       ctx.signal.addEventListener('abort', abort, { once: true })
       try {
-        await action(nut, cursor, title)
+        await action(nut, cursor, title, foreground)
         ctx.signal.throwIfAborted()
       } finally {
         ctx.signal.removeEventListener('abort', abort)
@@ -241,7 +260,11 @@ export class Desktop {
                 x: from.x + ((to.x - from.x) * index) / 8,
                 y: from.y + ((to.y - from.y) * index) / 8,
               })
-              await delay(12, undefined, { signal: ctx.signal })
+              const expected = nut.getMousePos()
+              await delay(this.timing().event, undefined, { signal: ctx.signal })
+              const actual = nut.getMousePos()
+              if (Math.hypot(expected.x - actual.x, expected.y - actual.y) > 6)
+                throw new Error('You moved the pointer. FreeFall stopped the drag.')
             }
           }),
       }),
@@ -311,7 +334,25 @@ export class Desktop {
               if (character === '(' || character === ')')
                 this.typeKey(nut, character === '(' ? '9' : '0', ctx.signal, 'shift')
               else this.typeKey(nut, specials[character] ?? character, ctx.signal)
-              await delay(8, undefined, { signal: ctx.signal })
+              await delay(this.timing().event, undefined, { signal: ctx.signal })
+            }
+          }),
+      }),
+      defineTool({
+        name: 'type_plain_text',
+        description:
+          'Type ordinary draft text into the focused Notepad or TextEdit document after approval.',
+        schema: z.object({ text: z.string().trim().min(1).max(1600) }).strict(),
+        risk: ({ text }) => (looksSensitive(text) ? 'deny' : 'confirm'),
+        summary: ({ text }) => 'Type in the focused document: ' + text.slice(0, 100),
+        run: ({ text }, ctx) =>
+          this.perform(ctx, async (nut, _cursor, title, foreground) => {
+            if (!/^(?:notepad|textedit)\b|[-–—] (?:notepad|textedit)$/i.test(title))
+              throw new Error('Focus a Notepad or TextEdit document first.')
+            for (const chunk of text.match(/.{1,24}|\n/gs) ?? []) {
+              foreground()
+              nut.typeString(chunk)
+              await delay(this.timing().event, undefined, { signal: ctx.signal })
             }
           }),
       }),

@@ -21,8 +21,13 @@ export class Windows {
 
   constructor(
     private readonly storage: Storage,
-    private readonly getSnapshot: () => Snapshot,
-    private readonly handlers: { toggle: () => void; stop: () => void; newTask: () => void },
+    private readonly getSnapshot: (details?: boolean) => Snapshot,
+    private readonly handlers: {
+      powerOff: () => void
+      stop: () => void
+      newTask: () => void
+      clearAnnotations: () => void
+    },
   ) {}
 
   private icon(name: string) {
@@ -53,7 +58,7 @@ export class Windows {
     window.webContents.on('will-navigate', (event) => event.preventDefault())
     window.webContents.on('will-attach-webview', (event) => event.preventDefault())
     window.webContents.on('did-finish-load', () => {
-      window.webContents.send('freefall:snapshot', this.getSnapshot())
+      window.webContents.send('freefall:snapshot', this.getSnapshot(window === this.panel))
       if (window === this.panel) window.webContents.send('freefall:navigate', this.view)
     })
     const devUrl = process.env.ELECTRON_RENDERER_URL
@@ -113,6 +118,10 @@ export class Windows {
     return [this.widget, this.command, this.activity, this.panel].some(
       (window) => window && !window.isDestroyed() && window.webContents === contents,
     )
+  }
+
+  isPanel(contents: Electron.WebContents) {
+    return Boolean(this.panel && !this.panel.isDestroyed() && this.panel.webContents === contents)
   }
 
   showWidget() {
@@ -176,13 +185,12 @@ export class Windows {
     if (stage === 'end') this.dragOrigin = undefined
   }
 
-  private positionCommand() {
+  private positionCommand(state = this.getSnapshot()) {
     if (!this.widget || !this.command) return
     const widget = this.widget.getBounds()
     const { workArea: area } = screen.getDisplayMatching(widget)
-    const state = this.getSnapshot()
-    const width = Math.min(456, area.width - 2 * edge)
-    const height = state.approval ? 310 : state.status === 'working' || state.active ? 270 : 176
+    const width = Math.min(490, area.width - 2 * edge)
+    const height = state.approval ? 330 : state.status === 'working' || state.active ? 280 : 214
     let x = widget.x + widget.width + 8
     if (x + width > area.x + area.width - edge) x = widget.x - width - 8
     const y = widget.y + widget.height - height
@@ -212,6 +220,10 @@ export class Windows {
 
   private showActivity(snapshot = this.getSnapshot()) {
     const working = ['working', 'listening', 'needs-you'].includes(snapshot.status)
+    if (!working && this.activity) {
+      this.activity.destroy()
+      this.activity = undefined
+    }
     if (this.hidden || !working || !this.widget?.isVisible() || this.command?.isVisible()) {
       this.activity?.hide()
       return
@@ -254,8 +266,8 @@ export class Windows {
       return
     }
     this.command = this.create('command', {
-      width: 456,
-      height: 176,
+      width: 490,
+      height: 214,
       frame: false,
       transparent: true,
       hasShadow: false,
@@ -325,8 +337,8 @@ export class Windows {
   }
 
   publish() {
-    this.positionCommand()
-    const snapshot = this.getSnapshot()
+    const snapshot = this.getSnapshot(this.panel?.isVisible())
+    this.positionCommand(snapshot)
     this.showActivity(snapshot)
     const light = { ...snapshot, history: [], routines: [] }
     for (const window of [this.widget, this.command, this.activity, this.panel])
@@ -348,13 +360,12 @@ export class Windows {
               },
         )
       }
-    this.refreshTray()
+    this.refreshTray(snapshot)
   }
 
-  private actions() {
-    const state = this.getSnapshot()
+  private actions(state = this.getSnapshot()) {
     return [
-      { label: state.enabled ? 'Turn off' : 'Turn on', click: this.handlers.toggle },
+      { label: 'Turn off FreeFall', click: this.handlers.powerOff },
       { label: 'New task', click: this.handlers.newTask },
       {
         label: 'Stop current task',
@@ -364,12 +375,11 @@ export class Windows {
       { type: 'separator' as const },
       { label: 'Open history', click: () => this.showPanel('history') },
       { label: 'Settings', click: () => this.showPanel('settings') },
+      { label: 'Clear screen annotations', click: this.handlers.clearAnnotations },
       {
         label: this.widget?.isVisible() ? 'Hide widget' : 'Show widget',
         click: () => (this.widget?.isVisible() ? this.hideWidget() : this.showWidget()),
       },
-      { type: 'separator' as const },
-      { label: 'Quit FreeFall', click: () => app.quit() },
     ]
   }
 
@@ -377,17 +387,22 @@ export class Windows {
     Menu.buildFromTemplate(this.actions()).popup({ window: this.widget })
   }
 
-  private refreshTray() {
+  private refreshTray(snapshot = this.getSnapshot()) {
     if (!this.tray) return
-    this.tray.setToolTip(('FreeFall · ' + this.getSnapshot().label).slice(0, 120))
-    this.tray.setContextMenu(Menu.buildFromTemplate(this.actions()))
+    this.tray.setToolTip(('FreeFall · ' + snapshot.label).slice(0, 120))
+    this.tray.setContextMenu(Menu.buildFromTemplate(this.actions(snapshot)))
   }
 
-  async hideForCapture<T>(run: () => Promise<T>) {
+  async hideForCapture<T>(run: () => Promise<T>, annotation?: BrowserWindow) {
     this.hidden++
-    const windows = [this.widget, this.command, this.activity, this.panel, ...this.overlays].filter(
-      (window) => window?.isVisible(),
-    )
+    const windows = [
+      this.widget,
+      this.command,
+      this.activity,
+      this.panel,
+      annotation,
+      ...this.overlays,
+    ].filter((window) => window?.isVisible())
     for (const window of windows) window?.hide()
     try {
       return await run()
@@ -437,6 +452,8 @@ export class Windows {
 
   quit() {
     this.quitting = true
+    for (const window of [this.widget, this.command, this.activity, this.panel])
+      if (window && !window.isDestroyed()) window.hide()
     this.border(false)
     this.tray?.destroy()
     this.tray = undefined

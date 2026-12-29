@@ -10,7 +10,8 @@ import {
   shell,
 } from 'electron'
 import { open, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, join, parse } from 'node:path'
+import { isAbsolute, parse } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { platform, release } from 'node:os'
 import {
   requestSchema,
@@ -25,17 +26,19 @@ import {
 import { AIClient, eligibleModel, providerName } from './ai/client'
 import { quotaDay, Router } from './ai/router'
 import { Runner } from './agent/runner'
+import { directCommand } from './agent/direct'
 import { friendlyError } from './agent/safety'
 import { systemPrompt } from './agent/systemPrompt'
 import { Storage } from './storage'
 import { AgentBrowser } from './tools/browser'
 import { Desktop, permissions } from './tools/desktop'
 import { localTools } from './tools/local'
-import { Voice } from './tools/voice'
+import { Annotations } from './tools/desktop/annotations'
+import { openNativeInput } from './tools/desktop/native'
+import { Updates } from './updater'
 import { Windows } from './windows'
 
 const modifier = process.platform === 'darwin' ? 'Command' : 'Control'
-const commandShortcut = modifier + '+Shift+Space'
 const preferredStop = modifier + '+Shift+Escape'
 const alternateStop = modifier + '+Alt+Escape'
 
@@ -49,31 +52,24 @@ if (profile && isAbsolute(profile)) app.setPath('userData', profile)
 async function launch() {
   const storage = new Storage()
   const ai = new AIClient((provider) => storage.key(provider))
-  const browser = new AgentBrowser(storage.root, (progress) => {
-    browserProgress = progress
-    publish()
-  })
-  const voice = new Voice(join(storage.root, 'voice'), (progress) => {
-    voiceProgress = progress
-    publish()
-  })
-
-  let browserReady = await browser.ready().catch(() => false)
-  let browserProgress: string | undefined
-  let voiceProgress: string | undefined
+  const browser = new AgentBrowser(storage.root)
+  const annotations = new Annotations()
+  const updates = new Updates(() => publish())
+  let closing = false
+  let quitReady = false
+  let task: Promise<void> | undefined
+  let pendingText: string | undefined
+  let activeShortcut: string | undefined
   let approval: Approval | undefined
   let active: Conversation | undefined
   let provider: Provider | undefined
-  let enabled = storage.settings.startOn
-  let status: Status = enabled ? 'ready' : 'off'
-  let label = enabled ? 'Ready' : 'Off'
-  let voiceOwner: number | undefined
-  let recordingTimer: ReturnType<typeof setTimeout> | undefined
+  let status: Status = 'ready'
+  let label = 'Ready'
   let lastEscape = 0
   let escapeRegistered = false
   let commandDisplay = process.platform === 'darwin' ? '⌘⇧Space' : 'Ctrl+Shift+Space'
   let stopDisplay = process.platform === 'darwin' ? '⌘⇧Esc' : 'Ctrl+Shift+Esc'
-  let history = storage.history()
+  let history: Conversation[] | undefined
   let observed: Activity[] = []
 
   const router = new Router(ai, (attempt, model) => {
@@ -94,34 +90,39 @@ async function launch() {
       ]
     publish()
   })
-  const areas = new Windows(storage, snapshot, { stop, toggle: turn, newTask: () => showCommand() })
+  const areas = new Windows(storage, snapshot, {
+    stop,
+    powerOff: () => app.quit(),
+    newTask: () => showCommand(),
+    clearAnnotations: () => annotations.clear(),
+  })
   const desktop = new Desktop(
-    (run) => areas.hideForCapture(run),
+    (run) => areas.hideForCapture(run, annotations.window),
     (show) => areas.border(show),
     () => storage.settings,
   )
   const runner = new Runner(
     storage,
     router,
-    [...localTools(storage), ...browser.tools(), ...desktop.tools()],
+    [...localTools(storage), ...browser.tools(), ...desktop.tools(), ...annotations.tools()],
     () => {
       const { width, height } = screen.getPrimaryDisplay().size
       return systemPrompt(platform() + ' ' + release(), width + '×' + height, storage.settings.memory)
     },
     (update) => {
-      status = enabled ? update.status : 'off'
-      label = enabled ? update.label : 'Off'
+      status = update.status
+      label = update.label
       active = update.active
       provider = update.provider
       approval = update.approval
-      if (active && active.status !== 'running') history = storage.history()
-      if (approval) areas.approval()
+      if (active && active.status !== 'running') history = undefined
+      if (approval && !closing) areas.approval()
       publish()
     },
     () => browser.bringForward(),
   )
 
-  function snapshot(): Snapshot {
+  function snapshot(details = false): Snapshot {
     const usage = Object.fromEntries(
       (['gemini', 'openrouter'] as const).map((provider) => {
         const { day, reset } = quotaDay(provider)
@@ -139,20 +140,17 @@ async function launch() {
       label,
       provider,
       approval,
-      enabled,
+      enabled: !closing,
       active: shownActive,
       failsafe: Boolean(provider && provider !== storage.settings.provider),
-      history,
+      history: details ? (history ??= storage.history()) : [],
       settings: storage.settings,
       allowedFolders: storage.allowedFolders,
       scratch: storage.scratch,
-      routines: storage.routines(),
+      routines: details ? storage.routines() : [],
       keys: { gemini: storage.masked('gemini'), openrouter: storage.masked('openrouter') },
       usage,
-      browserProgress,
-      voiceProgress,
-      browserReady,
-      voiceReady: voice.ready,
+      update: updates.state,
       platform: process.platform,
       onboarding: !storage.get('onboarded', false),
       permissions: permissions(),
@@ -162,8 +160,8 @@ async function launch() {
   }
 
   function publish() {
-    const busy =
-      runner.running || status === 'working' || status === 'listening' || voiceOwner !== undefined
+    if (closing) return
+    const busy = runner.running || status === 'working'
     if (busy && !escapeRegistered) {
       escapeRegistered = globalShortcut.register('Escape', () => {
         const now = Date.now()
@@ -180,55 +178,80 @@ async function launch() {
     areas.publish()
   }
 
-  function cancelVoice() {
-    voiceOwner = undefined
-    if (recordingTimer) clearTimeout(recordingTimer)
-    recordingTimer = undefined
-    voice.cancel()
-  }
-
   function stop() {
-    cancelVoice()
+    pendingText = undefined
     runner.stop()
     void desktop.release()
     if (!runner.running) {
-      status = enabled ? 'ready' : 'off'
-      label = enabled ? 'Ready' : 'Off'
+      status = 'ready'
+      label = 'Ready'
     }
-    publish()
-  }
-
-  function turn() {
-    enabled = !enabled
-    if (!enabled) stop()
-    status = enabled ? 'ready' : 'off'
-    label = enabled ? 'Ready' : 'Off'
     publish()
   }
 
   function showCommand(toggle = false) {
-    if (!enabled) turn()
-    areas.showCommand(toggle)
+    if (!closing) areas.showCommand(toggle)
   }
 
-  function start(text: string) {
-    if (runner.running || voiceOwner !== undefined)
-      throw new Error('Stop the current activity before starting another task.')
-    if (!storage.get('onboarded', false)) {
+  function registerShortcut() {
+    const style = storage.settings.shortcutStyle
+    const shortcut = modifier + (style === 'alt' ? '+Alt+Space' : '+Shift+Space')
+    if (activeShortcut === shortcut) return
+    if (!globalShortcut.register(shortcut, () => showCommand(true))) {
+      if (!activeShortcut) commandDisplay = 'Available from the tray'
+      return
+    }
+    if (activeShortcut) globalShortcut.unregister(activeShortcut)
+    activeShortcut = shortcut
+    commandDisplay =
+      process.platform === 'darwin'
+        ? style === 'alt'
+          ? '⌘⌥Space'
+          : '⌘⇧Space'
+        : style === 'alt'
+          ? 'Ctrl+Alt+Space'
+          : 'Ctrl+Shift+Space'
+  }
+
+  function start(text: string, redirect = false) {
+    if (closing) throw new Error('FreeFall is shutting down.')
+    const direct = directCommand(text)
+    if (!direct && !storage.get('onboarded', false)) {
       areas.showPanel('onboarding')
-      throw new Error('Finish setup before sending a command.')
+      throw new Error('Finish setup before sending an AI command.')
     }
-    if (!storage.key('gemini') && !storage.key('openrouter')) {
+    if (!direct && !storage.key('gemini') && !storage.key('openrouter')) {
       areas.showPanel('settings')
-      throw new Error('Add a Gemini or OpenRouter key in Settings.')
+      throw new Error('Add a Gemini or OpenRouter key for AI tasks.')
     }
-    if (!enabled) turn()
+    if (task) {
+      if (!redirect) throw new Error('Stop or redirect the current task first.')
+      pendingText = text
+      runner.stop()
+      return
+    }
     observed = []
-    void runner.run(text).catch((error: unknown) => {
-      status = 'error'
-      label = friendlyError(error)
-      publish()
-    })
+    task = runner
+      .run(text, direct)
+      .catch((error: unknown) => {
+        status = 'error'
+        label = friendlyError(error)
+        publish()
+      })
+      .finally(() => {
+        task = undefined
+        const next = pendingText
+        pendingText = undefined
+        if (next && !closing) {
+          try {
+            start(next)
+          } catch (error) {
+            status = 'error'
+            label = friendlyError(error)
+            publish()
+          }
+        }
+      })
   }
 
   function loginSetting() {
@@ -306,23 +329,10 @@ async function launch() {
     return response.response === 1
   }
 
-  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
-    callback(
-      permission === 'media' &&
-        areas.owns(contents) &&
-        contents.id === voiceOwner &&
-        'mediaTypes' in details &&
-        details.mediaTypes?.includes('audio') === true &&
-        !details.mediaTypes?.includes('video'),
-    )
-  })
-  session.defaultSession.setPermissionCheckHandler(
-    (contents, permission, _origin, details) =>
-      permission === 'media' &&
-      Boolean(
-        contents && areas.owns(contents) && contents.id === voiceOwner && details.mediaType !== 'video',
-      ),
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
+    callback(false),
   )
+  session.defaultSession.setPermissionCheckHandler(() => false)
 
   ipcMain.handle('freefall:request', async (event, payload: unknown): Promise<Result> => {
     if (!areas.owns(event.sender) || !event.senderFrame || event.senderFrame.parent)
@@ -334,9 +344,9 @@ async function launch() {
     try {
       switch (request.type) {
         case 'snapshot':
-          return { ok: true, snapshot: snapshot() }
+          return { ok: true, snapshot: snapshot(areas.isPanel(event.sender)) }
         case 'toggle':
-          showCommand(enabled && !runner.running)
+          showCommand(!runner.running)
           break
         case 'menu':
           areas.showMenu()
@@ -360,8 +370,43 @@ async function launch() {
           areas.drag(request.stage, request.x, request.y)
           return { ok: true }
         case 'start':
-          start(request.text)
+        case 'redirect-task':
+          start(request.text, request.type === 'redirect-task')
           break
+        case 'power-off':
+          app.quit()
+          return { ok: true }
+        case 'clear-annotations':
+          annotations.clear()
+          break
+        case 'check-update':
+          await updates.check()
+          break
+        case 'download-update':
+          await updates.download()
+          break
+        case 'install-update':
+          if (task) throw new Error('Stop the current task before installing the update.')
+          if (updates.state.phase !== 'ready') throw new Error('Download the update first.')
+          if (
+            await confirm(
+              owner,
+              'Restart to install FreeFall?',
+              'FreeFall will reopen after the update.',
+              'Restart and install',
+            )
+          ) {
+            areas.quit()
+            updates.install()
+          }
+          break
+        case 'dictate':
+          if (process.platform !== 'win32')
+            return { ok: true, text: 'Use the macOS Dictation shortcut with the command field focused.' }
+          owner?.focus()
+          await delay(35)
+          openNativeInput().keyTap('h', 'command')
+          return { ok: true, text: 'Speak using Windows voice typing.' }
         case 'answer': {
           const decisions: Record<Approval['kind'], string[]> = {
             risk: ['approve', 'deny', 'takeover'],
@@ -386,7 +431,7 @@ async function launch() {
             loginSetting()
           if (request.settings.appearance) colorSetting()
           if (request.settings.widgetSize !== undefined) areas.resize()
-          if (request.settings.voiceEnabled === false) cancelVoice()
+          if (request.settings.shortcutStyle !== undefined) registerShortcut()
           break
         case 'finish-onboarding':
           storage.set('onboarded', true)
@@ -447,33 +492,6 @@ async function launch() {
           if (error) throw new Error(error)
           break
         }
-        case 'install-browser':
-          if (browserProgress || browserReady) break
-          if (
-            await confirm(
-              owner,
-              'Install the dedicated browser?',
-              'FreeFall will download Chromium (about 150 MB) into your app data.',
-              'Install Chromium',
-            )
-          ) {
-            await browser.install()
-            browserReady = await browser.ready()
-          }
-          break
-        case 'download-voice':
-          if (voiceProgress || voice.ready) break
-          if (
-            await confirm(
-              owner,
-              'Download the offline voice model?',
-              'FreeFall will download the multilingual Whisper model (148 MB). Recordings are processed on this computer.',
-              'Download Whisper',
-            )
-          ) {
-            await voice.install()
-          }
-          break
         case 'open-permissions':
           if (process.platform === 'darwin')
             await shell.openExternal(
@@ -486,43 +504,6 @@ async function launch() {
         case 'delete-routine':
           storage.deleteRoutine(request.id)
           break
-        case 'voice-start':
-          if (runner.running || voiceOwner !== undefined)
-            throw new Error('Stop the current activity before recording.')
-          if (!storage.get('onboarded', false) || !storage.settings.voiceEnabled || !voice.ready) {
-            areas.showPanel(storage.get('onboarded', false) ? 'settings' : 'onboarding')
-            throw new Error('Enable offline voice and download its model in Settings.')
-          }
-          if (!enabled) turn()
-          voiceOwner = event.sender.id
-          status = 'listening'
-          label = 'Listening…'
-          recordingTimer = setTimeout(stop, 48000)
-          break
-        case 'voice-cancel':
-          if (voiceOwner === event.sender.id) stop()
-          break
-        case 'voice-finish': {
-          if (voiceOwner !== event.sender.id || status !== 'listening')
-            throw new Error('The recording was stopped.')
-          if (recordingTimer) clearTimeout(recordingTimer)
-          voiceOwner = undefined
-          status = 'working'
-          label = 'Transcribing locally…'
-          publish()
-          try {
-            const text = await voice.transcribe(request.audio)
-            if (!enabled) throw new Error('FreeFall is off.')
-            showCommand()
-            start(text)
-            return { ok: true, text }
-          } catch (error) {
-            status = enabled ? 'ready' : 'off'
-            label = enabled ? 'Ready' : 'Off'
-            publish()
-            throw error
-          }
-        }
       }
       publish()
       return { ok: true }
@@ -533,8 +514,7 @@ async function launch() {
 
   colorSetting()
   areas.start()
-  if (!globalShortcut.register(commandShortcut, () => showCommand(true)))
-    commandDisplay = 'Available from the tray'
+  registerShortcut()
   if (!globalShortcut.register(preferredStop, stop)) {
     stopDisplay = globalShortcut.register(alternateStop, stop)
       ? process.platform === 'darwin'
@@ -546,11 +526,21 @@ async function launch() {
   else loginSetting()
   app.on('second-instance', () => areas.showWidget())
   app.on('activate', () => areas.showWidget())
-  app.on('before-quit', () => {
-    stop()
+  app.on('before-quit', (event) => {
+    if (quitReady) return
+    event.preventDefault()
+    if (closing) return
+    closing = true
+    pendingText = undefined
+    runner.stop()
+    annotations.clear()
     areas.quit()
-    void browser.close()
     globalShortcut.unregisterAll()
+    void Promise.allSettled([task, desktop.release(), browser.close()]).then(() => {
+      storage.db.close()
+      quitReady = true
+      app.quit()
+    })
   })
 }
 

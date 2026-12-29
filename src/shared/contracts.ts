@@ -24,6 +24,9 @@ export const settingsSchema = z
     startOn: z.boolean(),
     voiceEnabled: z.boolean(),
     spokenReplies: z.boolean(),
+    fastResponses: z.boolean(),
+    actionSpeed: z.enum(['deliberate', 'balanced', 'fast']),
+    shortcutStyle: z.enum(['shift', 'alt']),
     widgetSize: z.number().int().min(56).max(96),
     memory: z.string().max(4000),
     appearance: z.enum(['system', 'dark', 'light']),
@@ -48,16 +51,19 @@ export const requestSchema = z.discriminatedUnion('type', [
         'stop',
         'clear-history',
         'open-logs',
-        'install-browser',
-        'download-voice',
         'open-permissions',
         'main-close',
-        'voice-start',
-        'voice-cancel',
+        'dictate',
+        'power-off',
+        'clear-annotations',
+        'check-update',
+        'download-update',
+        'install-update',
       ]),
     })
     .strict(),
   z.object({ type: z.literal('start'), text: note }).strict(),
+  z.object({ type: z.literal('redirect-task'), text: note }).strict(),
   z
     .object({
       type: z.literal('answer'),
@@ -76,12 +82,6 @@ export const requestSchema = z.discriminatedUnion('type', [
       stage: z.enum(['start', 'move', 'end']),
       x: z.number().int(),
       y: z.number().int(),
-    })
-    .strict(),
-  z
-    .object({
-      type: z.literal('voice-finish'),
-      audio: z.instanceof(ArrayBuffer).refine((data) => data.byteLength <= 3200000),
     })
     .strict(),
   z
@@ -121,6 +121,14 @@ export type Conversation = {
   actions: Activity[]
 }
 export type Routine = { id: string; name: string; text: string }
+export type UpdateState = {
+  version: string
+  phase:
+    'idle' | 'checking' | 'current' | 'available' | 'downloading' | 'ready' | 'error' | 'unavailable'
+  available?: string
+  progress?: number
+  detail?: string
+}
 export type Snapshot = {
   status: Status
   enabled: boolean
@@ -136,10 +144,7 @@ export type Snapshot = {
   keys: Partial<Record<Provider, string>>
   routines: Routine[]
   usage: Record<Provider, { count: number; reset: number; cooldown?: number }>
-  browserProgress?: string
-  voiceProgress?: string
-  browserReady: boolean
-  voiceReady: boolean
+  update: UpdateState
   onboarding: boolean
   platform: string
   permissions: { screen: boolean; input: boolean }

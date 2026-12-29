@@ -10,14 +10,10 @@ files:
   - '!**/*.sqlite*'
   - '!**/*.log'
   - '!**/screenshots/**'
-  - '!**/node_modules/@fugood/*-cuda/**'
-  - '!**/node_modules/@fugood/*-vulkan/**'
-  - '!**/node_modules/@fugood/*-snapdragon/**'
 npmRebuild: false
 asarUnpack:
   - '**/*.node'
   - '**/node_modules/playwright*/**'
-  - '**/node_modules/@fugood/**'
   - '**/node_modules/@nut-tree-fork/**'
 extraResources:
   - from: build
@@ -29,6 +25,11 @@ win:
   target: nsis
   icon: build/icon.ico
   signAndEditExecutable: true
+  publish:
+    provider: github
+    owner: Ahmad-Hassan-421
+    repo: FreeFall
+    releaseType: release
 nsis:
   oneClick: false
   perMachine: false
@@ -40,5 +41,3 @@ mac:
   icon: build/icon.icns
   identity: null
   category: public.app-category.productivity
-  extendInfo:
-    NSMicrophoneUsageDescription: FreeFall uses the microphone while you hold push-to-talk.

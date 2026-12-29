@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import type { Approval } from '../../shared/contracts'
 
-export type ToolOutput = { text: string; image?: string }
+export type ToolOutput = { text: string; image?: string; failed?: boolean }
 export type Risk = 'allow' | 'confirm' | 'deny'
 export type RequestApproval = (
   approval: Omit<Approval, 'id' | 'createdAt'>,

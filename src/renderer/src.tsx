@@ -1,13 +1,14 @@
-import { StrictMode, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Snapshot, View } from '../shared/contracts'
 import { api, type Send } from './common'
 import { Command, StatusBubble, Widget } from './floating'
-import { Onboarding, Panel } from './panel'
 import { theme } from './theme'
 import './styles.css'
 
 const initialView = (new URLSearchParams(location.search).get('view') ?? 'widget') as View
+const Onboarding = lazy(() => import('./panel').then(({ Onboarding }) => ({ default: Onboarding })))
+const Panel = lazy(() => import('./panel').then(({ Panel }) => ({ default: Panel })))
 function App() {
   const [view, setView] = useState<View>(initialView)
   const [state, setState] = useState<Snapshot>()
@@ -65,15 +66,17 @@ function App() {
     speechSynthesis.speak(new SpeechSynthesisUtterance(state.active.answer))
   }, [view, state?.settings.spokenReplies, state?.active])
   if (!state) return null
-  if (view === 'widget') return <Widget state={state} send={send} onError={setError} error={error} />
+  if (view === 'widget') return <Widget state={state} send={send} error={error} />
   if (view === 'status') return <StatusBubble state={state} send={send} error={error} />
-  if (view === 'command') return <Command state={state} send={send} onError={setError} error={error} />
+  if (view === 'command') return <Command state={state} send={send} error={error} />
   if (view === 'onboarding') return <Onboarding state={state} send={send} error={error} />
   return <Panel state={state} send={send} view={view} setView={setView} error={error} />
 }
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <Suspense fallback={null}>
+      <App />
+    </Suspense>
   </StrictMode>,
 )

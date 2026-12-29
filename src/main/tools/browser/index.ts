@@ -1,7 +1,4 @@
-import { spawn } from 'node:child_process'
-import { existsSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { dirname, join } from 'node:path'
+import { join } from 'node:path'
 import type { BrowserContext, Locator, Page } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -9,7 +6,7 @@ import { defineTool, looksSensitive, untrusted, type Context } from '../../agent
 import { verifyWebUrl, webUrl } from './urlPolicy'
 import { startBrowserProxy } from './proxy'
 
-const require = createRequire(import.meta.url)
+import { browserExecutable } from '../local/browserApps'
 const query = z.string().trim().min(1).max(500)
 const blank = z.object({}).strict()
 const ref = z.number().int().min(1).max(600)
@@ -20,100 +17,64 @@ export class AgentBrowser {
   private context?: BrowserContext
   private page?: Page
   private starting?: Promise<BrowserContext>
-  private installPromise?: Promise<void>
+  private closing = false
   private snapshot?: { page: Page; url: string; marker: string }
   private readonly profile: string
 
-  constructor(
-    root: string,
-    private readonly progress: (status?: string) => void,
-  ) {
-    process.env.PLAYWRIGHT_BROWSERS_PATH = join(root, 'chromium')
+  constructor(root: string) {
     this.profile = join(root, 'agent-browser-profile')
   }
 
-  async ready() {
-    const { chromium } = await import('playwright')
-    return existsSync(chromium.executablePath())
-  }
-
-  async install() {
-    if (await this.ready()) return
-    if (this.installPromise) return this.installPromise
-    this.installPromise = this.download().finally(() => {
-      this.installPromise = undefined
-    })
-    return this.installPromise
-  }
-
-  private async download() {
-    this.progress('Downloading Chromium…')
-    const cli = join(dirname(require.resolve('playwright/package.json')), 'cli.js').replace(
-      /app\.asar([\\/])/,
-      'app.asar.unpacked$1',
-    )
-    try {
-      await new Promise<void>((resolve, reject) => {
-        const child = spawn(process.execPath, [cli, 'install', 'chromium', '--no-shell'], {
-          env: {
-            ...process.env,
-            ELECTRON_RUN_AS_NODE: '1',
-            CI: '',
-            PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT: '60000',
-          },
-          windowsHide: true,
-        })
-        child.stdout.on('data', (data: Buffer) => {
-          const line = data.toString()
-          const percent = [...line.matchAll(/(\d{1,3})%/g)].at(-1)?.[1]
-          if (percent) this.progress('Downloading Chromium · ' + percent + '%')
-        })
-        child.stderr.resume()
-        child.on('error', reject)
-        child.on('exit', (code) =>
-          code === 0
-            ? resolve()
-            : reject(new Error('Chromium could not be installed. Try again from Settings.')),
-        )
-      })
-      if (!(await this.ready())) throw new Error('Chromium was not found after installation.')
-      this.progress(undefined)
-    } catch (error) {
-      this.progress(undefined)
-      throw error
-    }
-  }
-
   private async launch() {
-    if (!(await this.ready()))
-      throw new Error('Install the dedicated browser from FreeFall Settings first.')
+    const executables = (['Google Chrome', 'Microsoft Edge', 'Brave'] as const)
+      .map(browserExecutable)
+      .filter((path): path is string => Boolean(path))
+    if (!executables.length)
+      throw new Error(
+        'FreeFall needs an installed Chrome, Edge, or Brave for browser actions. Direct browser launch still works.',
+      )
     const { chromium } = await import('playwright')
     const guard = await startBrowserProxy()
-    const context = await chromium
-      .launchPersistentContext(this.profile, {
-        proxy: guard.options,
-        headless: false,
-        viewport: null,
-        chromiumSandbox: true,
-        acceptDownloads: false,
-        serviceWorkers: 'block',
-        args: [
-          '--disable-quic',
-          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
-          '--disable-background-networking',
-          '--disable-sync',
-          '--no-first-run',
-        ],
-      })
-      .catch((error: unknown) => {
-        guard.close()
-        throw error
-      })
+    let context: BrowserContext | undefined
+    try {
+      for (const executablePath of executables) {
+        if (this.closing) break
+        context = await chromium
+          .launchPersistentContext(this.profile, {
+            executablePath,
+            proxy: guard.options,
+            headless: false,
+            viewport: null,
+            chromiumSandbox: true,
+            acceptDownloads: false,
+            serviceWorkers: 'block',
+            timeout: 7000,
+            args: [
+              '--disable-quic',
+              '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
+              '--disable-background-networking',
+              '--disable-sync',
+              '--no-first-run',
+            ],
+          })
+          .catch(() => undefined)
+        if (context) break
+      }
+      if (!context)
+        throw new Error('FreeFall could not start a separate browser session. Try reopening FreeFall.')
+      if (this.closing) {
+        await context.close()
+        throw new Error('FreeFall is shutting down.')
+      }
+    } catch (error) {
+      guard.close()
+      throw error
+    }
     context.setDefaultTimeout(6000)
     context.setDefaultNavigationTimeout(16000)
     await context.route('**/*', async (route) => {
       try {
-        await verifyWebUrl(route.request().url())
+        webUrl(route.request().url())
       } catch {
         await route.abort('blockedbyclient').catch(() => undefined)
         return
@@ -153,7 +114,9 @@ export class AgentBrowser {
   }
 
   async close() {
-    await this.context?.close().catch(() => undefined)
+    this.closing = true
+    const context = this.context ?? (await this.starting?.catch(() => undefined))
+    await context?.close().catch(() => undefined)
   }
 
   private async operation<T>(context: Context, operation: (page: Page) => Promise<T>) {

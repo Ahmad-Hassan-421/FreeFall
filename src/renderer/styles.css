@@ -507,3 +507,76 @@ small {
     scroll-behavior: auto !important;
   }
 }
+.command {
+  background:
+    radial-gradient(
+      ellipse at 7% -28%,
+      color-mix(in srgb, var(--accent) 18%, transparent) 0%,
+      transparent 62%
+    ),
+    var(--panel);
+  border-radius: 18px;
+  padding: 12px 14px;
+}
+.command-header .provider,
+.command-local {
+  margin-left: auto;
+}
+.command-local {
+  align-items: center;
+  color: var(--muted);
+  display: inline-flex;
+  gap: 6px;
+  font-size: 11px;
+}
+.command-local i {
+  background: #5eba9a;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+}
+.command-heading h1 {
+  font-size: 20px;
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+.command .composer {
+  margin-top: 0;
+}
+.command-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.command-quick button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 9px;
+  font-size: 11px;
+  border-radius: 999px;
+  color: var(--muted);
+}
+.command-quick button span {
+  color: var(--accent);
+}
+.command-footer {
+  margin-top: auto;
+}
+.command:has(.approval) .command-footer {
+  margin-top: 0;
+}
+.widget-working .widget-ring {
+  animation: spin-ring 1.5s linear infinite;
+}
+@keyframes spin-ring {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .widget-working .widget-ring {
+    animation: none;
+  }
+}

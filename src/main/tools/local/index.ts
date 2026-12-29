@@ -21,6 +21,7 @@ import { z } from 'zod'
 import type { Storage } from '../../storage'
 import { defineTool, looksSensitive, untrusted, type Context } from '../../agent/safety'
 import { verifyWebUrl } from '../browser/urlPolicy'
+import { browserExecutable, browserName } from './browserApps'
 
 const run = promisify(execFile)
 const empty = z.object({}).strict()
@@ -273,6 +274,50 @@ const windowsApps: Record<string, string> = {
   settings: 'windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel',
 }
 
+async function openDefaultBrowser() {
+  try {
+    await shell.openExternal('https://www.google.com/')
+    return { text: 'Opened your default browser.' }
+  } catch {
+    for (const name of ['Google Chrome', 'Microsoft Edge', 'Mozilla Firefox', 'Brave'] as const) {
+      const path = browserExecutable(name)
+      if (path && !(await shell.openPath(path))) return { text: 'Opened ' + name + '.' }
+    }
+    throw new Error(
+      'Windows could not launch its web browser. Check the browser under Default apps in system settings.',
+    )
+  }
+}
+
+async function openKnownApp(name: string) {
+  const browser = browserName(name)
+  if (browser) {
+    const path = browserExecutable(browser)
+    if (path) {
+      const problem =
+        process.platform === 'darwin'
+          ? await shell.openPath(dirname(dirname(dirname(path))))
+          : await shell.openPath(path)
+      if (!problem) return { text: 'Opened ' + browser + '.' }
+    }
+  }
+  if (process.platform !== 'win32') return
+  const query = name.toLowerCase()
+  if (/^(?:windows |system )?settings$/.test(query)) {
+    await shell.openExternal('ms-settings:')
+    return { text: 'Opened Windows Settings.' }
+  }
+  const windows = process.env.WINDIR ?? 'C:\\Windows'
+  const builtIn: Record<string, string> = {
+    'file explorer': join(windows, 'explorer.exe'),
+    notepad: join(windows, 'System32', 'notepad.exe'),
+    calculator: join(windows, 'System32', 'calc.exe'),
+    paint: join(windows, 'System32', 'mspaint.exe'),
+  }
+  const path = Object.hasOwn(builtIn, query) ? builtIn[query] : undefined
+  if (path && !(await shell.openPath(path))) return { text: 'Opened ' + name + '.' }
+}
+
 async function installedApps(): Promise<Installed[]> {
   if (process.platform === 'darwin') {
     const directories = [
@@ -303,7 +348,8 @@ async function installedApps(): Promise<Installed[]> {
     const knownLocations = [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(
       (value): value is string => Boolean(value),
     )
-    const folders = [root]
+    const userMenu = join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+    const folders = [root, userMenu]
     while (folders.length && entries.length < 180) {
       const folder = folders.shift()!
       for (const entry of await readdir(folder, { withFileTypes: true }).catch(() => [])) {
@@ -364,14 +410,28 @@ export function localTools(storage: Storage) {
       },
     }),
     defineTool({
+      name: 'open_default_browser',
+      description: 'Launch the operating system default web browser when the user asks to open it.',
+      schema: empty,
+      risk: 'allow',
+      summary: () => 'Opening your browser',
+      run: () => openDefaultBrowser(),
+    }),
+    defineTool({
       name: 'list_apps',
       description: 'List installed apps FreeFall can launch.',
       schema: empty,
       risk: 'allow',
       summary: () => 'Listing installed apps',
       run: async () => ({
-        text: (await appList())
-          .map(({ name }) => name)
+        text: [
+          ...new Set([
+            ...(['Google Chrome', 'Microsoft Edge', 'Mozilla Firefox', 'Brave'] as const).filter(
+              browserExecutable,
+            ),
+            ...(await appList()).map(({ name }) => name),
+          ]),
+        ]
           .join(', ')
           .slice(0, 3500),
       }),
@@ -383,6 +443,10 @@ export function localTools(storage: Storage) {
       risk: 'allow',
       summary: ({ name }) => 'Opening ' + name,
       run: async ({ name }, ctx) => {
+        ctx.signal.throwIfAborted()
+        if (/^(?:default|web)?\s*browser$/i.test(name)) return openDefaultBrowser()
+        const known = await openKnownApp(name)
+        if (known) return known
         const candidates = await appList()
         const query = name.toLowerCase()
         const match =

@@ -56,3 +56,12 @@
 - Reproduced HTTP 400 when the Gemini primary timed out, Gemini Flash-Lite called the time tool, and the next request returned to the primary model.
 - Kept the last successful model for subsequent steps. If a model becomes unavailable mid-task, its tool results carry forward as completed activity.
 - Verified the live Gemini Flash-Lite tool call and final response after simulating a primary-model outage. All 29 unit checks and the Windows workflow test passed.
+
+## 0.2.0 · Windows workflow improvements
+
+- Compared the documented Skydive capabilities with the equivalents in [FreeFall](SKYDIVE_FEATURES.md).
+- Tested launching the installed Chrome and default browser through Windows, with zero AI requests. Both handoffs took about half a second.
+- Tested a public page in the installed browser's separate profile and stopped the session through full power-off.
+- Added the redesigned command panel, local quick actions, system dictation, on-screen annotations, configurable action speed, task redirection, and in-app updates.
+- Reduced initial renderer JavaScript from about 966 kB to 664 kB and moved the dashboard and AI client to lazy loading.
+- All 30 unit tests and the isolated Windows workflow test passed. Native dictation and macOS remain manual checks.

@@ -13,6 +13,7 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     env: { ...process.env, FREEFALL_TEST_USER_DATA: profile },
     timeout: 30000,
   })
+  const child = app.process()
   try {
     await expect
       .poll(() => app.windows().filter((page) => /view=(widget|onboarding)/.test(page.url())).length)
@@ -20,7 +21,7 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     const widget = app.windows().find((page) => page.url().includes('view=widget'))!
     const onboarding = app.windows().find((page) => page.url().includes('view=onboarding'))
     expect(onboarding).toBeDefined()
-    await expect(widget.getByRole('button', { name: 'FreeFall widget · Off' })).toBeVisible()
+    await expect(widget.getByRole('button', { name: 'FreeFall widget · Ready' })).toBeVisible()
     await expect(onboarding!.getByRole('heading', { name: 'Meet FreeFall' })).toBeVisible()
     for (const heading of [
       'Connect your providers',
@@ -83,7 +84,14 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     await onboarding!.getByRole('button', { name: 'Show FreeFall' }).click()
     const command = await commandWindow
     await expect(command.getByRole('textbox', { name: 'Task' })).toBeFocused()
-    await command.getByRole('textbox', { name: 'Task' }).fill('What time is it?')
+    await command.screenshot({ path: resolve('test-results', 'freefall-widget.png') })
+    await command.getByRole('button', { name: 'Time', exact: true }).click()
+    await expect(command.getByRole('status')).not.toBeEmpty()
+    await expect(command.getByText('Local', { exact: true })).toBeVisible()
+    await expect(command.getByRole('button', { name: 'Send command' })).toBeVisible()
+    await command
+      .getByRole('textbox', { name: 'Task' })
+      .fill('Use your time tool and tell me what it returns.')
     await command.getByRole('button', { name: 'Send command' }).click()
     await expect(command.getByRole('status')).toContainText('The local time was checked.')
     await expect(command.getByText('OpenRouter · failsafe')).toBeVisible()
@@ -94,9 +102,15 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     await expect(onboarding!.getByText('Get the current local time.', { exact: true })).toBeVisible()
     await onboarding!.getByRole('button', { name: 'Settings', exact: true }).click()
     await expect(onboarding!.getByRole('heading', { name: 'AI providers' })).toBeVisible()
+    await expect(onboarding!.getByRole('heading', { name: 'Updates' })).toBeVisible()
+    await expect(onboarding!.getByText(/Whisper|Chromium/)).toHaveCount(0)
     const path = resolve('test-results', 'freefall-settings.png')
     await onboarding!.screenshot({ path })
+    const exit = app.waitForEvent('close')
+    await command.getByRole('button', { name: 'Turn off FreeFall' }).click()
+    await exit
+    await expect.poll(() => child.exitCode).toBe(0)
   } finally {
-    await app.close()
+    if (child.exitCode === null) await app.close()
   }
 })

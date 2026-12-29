@@ -1,4 +1,3 @@
-import OpenAI from 'openai'
 import type { ChatCompletionMessageParam, ChatCompletionTool } from 'openai/resources/chat/completions'
 import type { Provider } from '../../shared/contracts'
 
@@ -41,6 +40,7 @@ export class AIClient {
     tools: ToolSpec[],
     signal: AbortSignal,
     onText?: (text: string, provider: Provider) => void,
+    timeout = 30000,
   ): Promise<Reply> {
     const apiKey = this.getKey(provider)
     if (!apiKey) throw new ProviderError(401, 'Check your API key for ' + providerName(provider) + '.')
@@ -49,11 +49,12 @@ export class AIClient {
         404,
         'Choose a supported free-tier model for ' + providerName(provider) + '.',
       )
+    const { default: OpenAI } = await import('openai')
     const client = new OpenAI({
       apiKey,
       baseURL: urls[provider],
       defaultHeaders: headers(provider),
-      timeout: 30000,
+      timeout,
       maxRetries: 0,
     })
     try {
