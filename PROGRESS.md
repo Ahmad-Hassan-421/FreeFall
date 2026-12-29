@@ -1,45 +1,52 @@
 # FreeFall development log
 
-| Setting | Value |
-| --- | --- |
-| Name | FreeFall |
-| App ID | `com.ahmadhassan.freefall` |
-| Primary test platform | Windows x64 |
-| Additional target | macOS 13+, arm64 and x64 |
-| Original logo | `Logo.jpeg` |
-| Voice | Offline push-to-talk requested |
-| Launch at sign-in | Enabled by default, configurable in onboarding |
-| Hosted services | Gemini API and OpenRouter only for inference |
+| Setting                  | Value                            |
+| ------------------------ | -------------------------------- |
+| Name                     | FreeFall                         |
+| App ID                   | `com.ahmadhassan.freefall`       |
+| Primary test platform    | Windows x64                      |
+| Additional build targets | macOS 13+, arm64 and x64         |
+| Original artwork         | `Logo.jpeg`                      |
+| Voice                    | Offline push-to-talk             |
+| Launch at sign-in        | Enabled by default in onboarding |
 
 ## Phase 0 · Orientation
 
-- [x] 0.1 Read the master prompt.
-- [x] 0.2 Found the original logo.
-- [x] 0.3 Verified Windows x64, Node 24, npm and Git. Native build toolchain still to verify if a prebuilt binary is unavailable.
-- [x] 0.4 Found both keys in the user's Windows file `.env.txt`. Both filenames are excluded from Git and packaging.
-- [ ] 0.5 Verify configured model IDs and multimodal tool calling.
-- [x] 0.6 Confirmed app identity, test platform, voice, and sign-in preferences.
-- [x] 0.7 Created the progress log.
+- [x] 0.1 Read the supplied master prompt.
+- [x] 0.2 Found the original FreeFall brand sheet.
+- [x] 0.3 Verified Windows x64, Node 24, npm, and Git. The native input, SQLite, and voice bindings use prebuilt binaries.
+- [x] 0.4 Verified both keys in the user's `.env.txt` using presence checks. Both environment filenames are ignored.
+- [x] 0.5 Probed both provider catalogs and the configured model IDs without printing credentials. See results below.
+- [x] 0.6 Confirmed the app identity, Windows-first testing, offline voice, and launch at sign-in.
+- [x] 0.7 Recorded the decisions and checks in this log.
 
-## Remaining phases
+## Phases 1–11
 
-- [ ] 1 · Scaffold and branding
-- [ ] 2 · Widget, windows, tray, shortcuts, onboarding
-- [ ] 3 · SQLite, settings, and encrypted credentials
-- [ ] 4 · Provider routing and agent loop
-- [ ] 5 · Local tools and approvals
-- [ ] 6 · Dedicated Playwright browser
-- [ ] 7 · Screen capture and desktop controls
-- [ ] 8 · Offline voice
-- [ ] 9 · History, routines, memory, screen shortcut, usage
-- [ ] 10 · Tests and verification
-- [ ] 11 · Packaging and installation
-
-## Decisions
-
-- Keep the original logo and environment file intact. Development accepts both `.env` and the existing `.env.txt`.
-- The repository has no remote refs, so its first branch will be `main`.
+- [x] 1 · Scaffolded Electron, Vite, React, TypeScript, lint, and build scripts. Generated icons from the app marks in the original brand sheet.
+- [x] 2 · Built the floating widget, edge snapping, command box, status bubble, tray, hotkeys, onboarding, and approval card.
+- [x] 3 · Added migrated SQLite storage, workspace settings, encrypted keys, credential import, and live model lists.
+- [x] 4 · Added Gemini and OpenRouter routing, streamed responses, quota cooldowns, local tool execution, and Stop. The Windows smoke test drives a mocked Gemini 429 through OpenRouter, executes the time tool, and checks history.
+- [x] 5 · Added bounded local file operations, installed-app launch, clipboard, notifications, approvals, and the action log.
+- [x] 6 · Added Playwright browser tools, isolated browser profile, screenshot approval, a domain/address guard with pinned DNS resolution in the local proxy, credential field checks, and take-over.
+- [x] 7 · Added Electron display capture, a coordinate grid and zoom, native mouse and keyboard input for supported apps, a control indicator, and cancellation.
+- [x] 8 · Added offline multilingual Whisper, press-and-hold input, microphone permission, download integrity checking, and optional spoken replies.
+- [x] 9 · Added history, Run again, routines, controlled memory, the screen shortcut, and usage totals.
+- [x] 10 · Added policy and routing checks, a Windows Electron smoke test, and manual verification scenarios.
+- [x] 11 · Configured Windows NSIS install and desktop shortcuts, macOS DMG targets, and unsigned packaging.
 
 ## Model checks
 
-Pending live checks.
+| Provider   | Configured model             | Probe                                                             |
+| ---------- | ---------------------------- | ----------------------------------------------------------------- |
+| Gemini     | `gemini-3.8-flash`           | Listed. The live probe timed out.                                 |
+| Gemini     | `gemini-3.5-flash-lite`      | Passed the image and tool-call probe.                             |
+| OpenRouter | `google/gemma-4-31b-it:free` | Passed the image and tool-call probe with data collection denied. |
+| OpenRouter | `openrouter/free`            | Listed. The live probe returned HTTP 429.                         |
+
+## Decisions and remaining manual checks
+
+- The original environment file stays intact. Development recognizes `.env` and `.env.txt`. Packaged builds import either via the file picker and store keys in OS-backed encrypted storage.
+- FreeFall limits native desktop input to supported Calculator, Settings, Notepad, and TextEdit windows. Shell command execution is not available.
+- Voice processing is local. The user chose to install and test Chromium and Whisper themselves. Live browser operation, microphone transcription, native desktop actions, and a Windows sign-out/sign-in cycle remain manual checks.
+- The Windows installer is unsigned. macOS DMG configuration is present and requires a macOS build and permission check.
+- Phase 12 and automatic updates are out of this release.
