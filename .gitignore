@@ -1,0 +1,16 @@
+.env
+.env.*
+!.env.example
+node_modules/
+/out/
+/dist/
+/runtime/
+/test-results/
+/playwright-report/
+*.sqlite
+*.sqlite-*
+*.log
+screenshots/
+coverage/
+.DS_Store
+Thumbs.db

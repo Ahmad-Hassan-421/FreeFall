@@ -1,0 +1,66 @@
+{
+  "name": "freefall",
+  "productName": "FreeFall",
+  "version": "0.1.0",
+  "description": "A desktop assistant with a floating widget and local controls.",
+  "author": "Ahmad Hassan",
+  "private": true,
+  "main": "./out/main/index.js",
+  "type": "module",
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "tsc --noEmit && electron-vite build",
+    "lint": "eslint .",
+    "format": "prettier --write src scripts tests",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "icons": "node scripts/icons.mjs",
+    "check:env": "node scripts/check-env.ts",
+    "check:models": "node scripts/check-models.ts",
+    "dist:win": "npm run build && electron-builder --win --x64 --publish never",
+    "dist:mac": "npm run build && electron-builder --mac --arm64 --x64 --publish never"
+  },
+  "dependencies": {
+    "@fugood/whisper.node": "1.2.0-rc.4",
+    "better-sqlite3": "^13.2.0",
+    "dotenv": "^17.4.0",
+    "framer-motion": "^12.0.0",
+    "ipaddr.js": "^2.3.0",
+    "mammoth": "^1.11.0",
+    "openai": "^6.0.0",
+    "pdf-parse": "^2.4.5",
+    "playwright": "^1.61.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "zod": "^4.6.7",
+    "@nut-tree-fork/libnut": "4.2.6"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@playwright/test": "^1.61.0",
+    "@tailwindcss/vite": "^4.1.0",
+    "@types/better-sqlite3": "^7.6.0",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^5.2.0",
+    "electron": "45.8.2",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "eslint": "^10.0.0",
+    "png2icons": "^2.0.1",
+    "prettier": "^3.8.0",
+    "sharp": "^0.35.6",
+    "tailwindcss": "^4.1.0",
+    "typescript": "~5.9.3",
+    "typescript-eslint": "^8.57.0",
+    "vite": "^7.3.0",
+    "vitest": "^4.1.0"
+  },
+  "overrides": {
+    "tar": "^7.5.18"
+  }
+}
