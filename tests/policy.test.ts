@@ -2,11 +2,14 @@ import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { requestSchema } from '../src/shared/contracts'
 import { directCommand } from '../src/main/agent/direct'
-import { defineTool, looksSensitive, untrusted } from '../src/main/agent/safety'
-import { publicAddress, verifyWebUrl, webUrl } from '../src/main/tools/browser/urlPolicy'
+import { defineTool, looksSensitive, needsApproval, untrusted } from '../src/main/agent/safety'
+import {
+  publicAddress,
+  sensitiveWebAction,
+  verifyWebUrl,
+  webUrl,
+} from '../src/main/tools/browser/urlPolicy'
 import { pixels, contains } from '../src/main/tools/desktop/coordinates'
-import { startBrowserProxy } from '../src/main/tools/browser/proxy'
-import { request } from 'node:http'
 
 describe('URL policy', () => {
   it.each([
@@ -39,32 +42,10 @@ describe('URL policy', () => {
     ])
     await expect(verifyWebUrl('https://example.com', false, resolver)).rejects.toThrow(/private/)
   })
-  it('rejects private CONNECT destinations at the browser proxy', async () => {
-    const proxy = await startBrowserProxy()
-    try {
-      const upstream = new URL(proxy.options.server)
-      const secret = Buffer.from(proxy.options.username + ':' + proxy.options.password).toString(
-        'base64',
-      )
-      const status = await new Promise<number | undefined>((resolve, reject) => {
-        const connection = request({
-          host: upstream.hostname,
-          port: Number(upstream.port),
-          method: 'CONNECT',
-          path: '127.0.0.1:80',
-          headers: { 'Proxy-Authorization': 'Basic ' + secret },
-        })
-        connection.on('connect', (reply, socket) => {
-          socket.destroy()
-          resolve(reply.statusCode)
-        })
-        connection.on('error', reject)
-        connection.end()
-      })
-      expect(status).toBe(403)
-    } finally {
-      proxy.close()
-    }
+  it('flags changing links without treating search text as an operation', () => {
+    expect(sensitiveWebAction('https://example.com/items/%64elete')).toBe(true)
+    expect(sensitiveWebAction('https://example.com/?action=submit')).toBe(true)
+    expect(sensitiveWebAction('https://example.com/search?q=how+to+delete')).toBe(false)
   })
 })
 describe('IPC and action policy', () => {
@@ -81,6 +62,10 @@ describe('IPC and action policy', () => {
       name: 'open_url',
       input: { url: 'https://example.com' },
     })
+    expect(directCommand('Open YouTube in my regular Chrome.')).toEqual({
+      name: 'open_url',
+      input: { url: 'https://www.youtube.com/' },
+    })
     expect(directCommand('Open Chrome and send a message')).toBeUndefined()
   })
   it('accepts the normal widget request and rejects unexpected properties and oversized payloads', () => {
@@ -92,9 +77,24 @@ describe('IPC and action policy', () => {
       false,
     )
     expect(
-      requestSchema.safeParse({ type: 'voice-finish', audio: new ArrayBuffer(3200001) }).success,
+      requestSchema.safeParse({ type: 'finish-voice', audio: new ArrayBuffer(2_000_001) }).success,
     ).toBe(false)
+    expect(requestSchema.safeParse({ type: 'finish-voice', audio: new ArrayBuffer(1024) }).success).toBe(
+      true,
+    )
   })
+  it.each([
+    ['all', false, false],
+    ['basic', false, true],
+    ['ask', true, true],
+  ] as const)(
+    'applies %s to routine actions and always reviews sensitive work',
+    (mode, basic, ordinary) => {
+      expect(needsApproval('allow', mode)).toBe(basic)
+      expect(needsApproval('ordinary', mode)).toBe(ordinary)
+      expect(needsApproval('confirm', mode)).toBe(true)
+    },
+  )
   it('validates and classifies each tool before executing it', async () => {
     const run = vi.fn().mockReturnValue({ text: 'executed' })
     const tool = defineTool({
@@ -111,7 +111,9 @@ describe('IPC and action policy', () => {
     expect(action.risk).toBe('confirm')
     const controller = new AbortController()
     controller.abort()
-    await expect(action.execute({ signal: controller.signal, approve: vi.fn() })).rejects.toThrow()
+    await expect(
+      action.execute({ signal: controller.signal, approve: vi.fn(), permit: vi.fn() }),
+    ).rejects.toThrow()
     expect(run).not.toHaveBeenCalled()
   })
   it('withholds suspicious page and document instructions', () => {

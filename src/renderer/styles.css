@@ -374,6 +374,10 @@ small {
   min-width: 34px;
   min-height: 32px;
 }
+.mic-active {
+  color: var(--danger);
+}
+
 .mic-shape {
   display: block;
   width: 8px;

@@ -20,8 +20,8 @@ import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { Storage } from '../../storage'
 import { defineTool, looksSensitive, untrusted, type Context } from '../../agent/safety'
-import { verifyWebUrl } from '../browser/urlPolicy'
-import { browserExecutable, browserName } from './browserApps'
+import { sensitiveWebAction, verifyWebUrl } from '../browser/urlPolicy'
+import { browserExecutable, browserName, launchChrome } from './browserApps'
 
 const run = promisify(execFile)
 const empty = z.object({}).strict()
@@ -193,15 +193,15 @@ class LocalFiles {
     ) {
       throw new Error('Choose a new text file or explicitly request overwriting a regular text file.')
     }
-    if (before.details) {
-      const decision = await ctx.approve({
-        kind: 'risk',
-        title: 'Overwrite this file?',
-        detail: 'Replace the existing contents.',
-        target: before.full,
-      })
-      if (decision.decision !== 'approve') return { text: 'The user declined the overwrite.' }
-    }
+    const approved = await ctx.permit(before.details ? 'confirm' : 'ordinary', {
+      kind: 'risk',
+      title: before.details ? 'Overwrite this file?' : 'Create this file?',
+      detail: before.details
+        ? 'Replace the existing contents.'
+        : 'Save a new file in your allowed folder.',
+      target: before.full,
+    })
+    if (!approved) return { text: 'The user declined the write.', failed: true }
     const after = await this.path(input, true)
     if (!same(before.details, after.details)) throw new Error('The destination changed before writing.')
     ctx.signal.throwIfAborted()
@@ -398,15 +398,21 @@ export function localTools(storage: Storage) {
     }),
     defineTool({
       name: 'open_url',
-      description: 'Open a public URL requested by the user in their default browser.',
-      schema: z.object({ url: z.string().url().max(2048) }).strict(),
-      risk: 'allow',
+      description:
+        'Open a public website in the user’s regular Chrome. Set browser to default only if the user requested the system default browser.',
+      schema: z
+        .object({ url: z.string().url().max(2048), browser: z.enum(['chrome', 'default']).optional() })
+        .strict(),
+      risk: ({ url }) => (looksSensitive(url) ? 'deny' : sensitiveWebAction(url) ? 'confirm' : 'allow'),
       summary: ({ url }) => 'Opening ' + new URL(url).hostname,
-      run: async ({ url }, ctx) => {
+      run: async ({ url, browser }, ctx) => {
         const target = await verifyWebUrl(url)
         ctx.signal.throwIfAborted()
+        if (browser !== 'default' && (await launchChrome(target.href))) {
+          return { text: 'Opened ' + target.origin + ' in your regular Chrome.' }
+        }
         await shell.openExternal(target.href)
-        return { text: 'Opened ' + target.origin }
+        return { text: 'Opened ' + target.origin + ' in your default browser.' }
       },
     }),
     defineTool({
@@ -515,7 +521,7 @@ export function localTools(storage: Storage) {
       schema: z
         .object({ path: file, text: z.string().max(16000), overwrite: z.boolean().optional() })
         .strict(),
-      risk: ({ text }) => (looksSensitive(text) ? 'deny' : 'allow'),
+      risk: ({ text }) => (looksSensitive(text) ? 'deny' : 'classify'),
       summary: ({ path }) => 'Writing ' + path,
       run: ({ path, text, overwrite }, ctx) => files.write(path, text, Boolean(overwrite), ctx),
     }),
@@ -612,7 +618,7 @@ export function localTools(storage: Storage) {
       name: 'ask_user',
       description: 'Ask the user a short non-sensitive clarification.',
       schema: z.object({ question: z.string().trim().min(1).max(350) }).strict(),
-      risk: ({ question }) => (looksSensitive(question) ? 'deny' : 'allow'),
+      risk: ({ question }) => (looksSensitive(question) ? 'deny' : 'classify'),
       summary: () => 'Asking for clarification',
       run: async ({ question }, ctx) => {
         const answer = await ctx.approve({
@@ -627,7 +633,7 @@ export function localTools(storage: Storage) {
       name: 'ask_user_to_take_over',
       description: 'Pause so the user can perform a sensitive action themselves.',
       schema: z.object({ detail: z.string().trim().min(1).max(400) }).strict(),
-      risk: 'allow',
+      risk: 'classify',
       summary: () => 'Waiting for user take-over',
       run: async ({ detail }, ctx) => {
         const answer = await ctx.approve({ kind: 'takeover', title: 'You’re in control', detail })

@@ -5,7 +5,14 @@ import type { Approval, Conversation, Provider, Status } from '../../shared/cont
 import type { Message, ModelRoute, ToolSpec } from '../ai/client'
 import type { Router } from '../ai/router'
 import type { Storage } from '../storage'
-import { friendlyError, type RegisteredTool, type RequestApproval, type ToolOutput } from './safety'
+import {
+  friendlyError,
+  needsApproval,
+  type Context,
+  type RegisteredTool,
+  type RequestApproval,
+  type ToolOutput,
+} from './safety'
 import type { DirectCommand } from './direct'
 
 type Decision = Awaited<ReturnType<RequestApproval>>
@@ -100,6 +107,8 @@ export class Runner {
         provider: this.route?.provider,
       })
     })
+    if (answer.decision === 'deny' && (spec.kind === 'risk' || spec.kind === 'takeover'))
+      this.controller?.abort(new Error('Action declined. Task stopped.'))
     signal.throwIfAborted()
     this.update({
       status: 'working',
@@ -146,12 +155,15 @@ export class Runner {
           },
           signal,
         )
+      const permit: Context['permit'] = async (risk, spec) =>
+        !needsApproval(risk, this.storage.settings.approvalMode) ||
+        (await approve(spec)).decision === 'approve'
       this.update({ status: 'working', label: summary, active, provider: this.route?.provider })
       let output: ToolOutput
       if (goal.risk === 'deny') {
         output = { text: 'FreeFall blocked this action. Ask the user to take over if appropriate.' }
       } else if (
-        goal.risk === 'confirm' &&
+        needsApproval(goal.risk, this.storage.settings.approvalMode) &&
         (
           await approve({
             kind: 'risk',
@@ -162,9 +174,9 @@ export class Runner {
           })
         ).decision !== 'approve'
       ) {
-        output = { text: 'The user declined this action. Do not retry it.' }
+        output = { text: 'The user declined this action. Do not retry it.', failed: true }
       } else {
-        output = await goal.execute({ signal, approve })
+        output = await goal.execute({ signal, approve, permit })
       }
       signal.throwIfAborted()
       const text = this.storage.clean(output.text).slice(0, 5000)
@@ -301,7 +313,7 @@ export class Runner {
       if (signal.aborted) throw signal.reason
     } catch (error) {
       status = signal.aborted ? 'stopped' : 'error'
-      final = signal.aborted ? stopped : this.storage.clean(friendlyError(error))
+      final = this.storage.clean(friendlyError(signal.aborted ? signal.reason : error))
     } finally {
       this.storage.finish(active.id, status, final)
       active.answer = final

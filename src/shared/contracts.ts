@@ -9,6 +9,9 @@ const model = z
   .regex(/^[\w./:-]*$/)
 const id = z.string().uuid()
 const note = z.string().trim().min(1).max(12000)
+export const approvalMode = z.enum(['all', 'basic', 'ask'])
+export type ApprovalMode = z.infer<typeof approvalMode>
+export const replyVoice = z.enum(['Sulafat', 'Aoede', 'Kore'])
 export const settingsSchema = z
   .object({
     provider,
@@ -24,6 +27,9 @@ export const settingsSchema = z
     startOn: z.boolean(),
     voiceEnabled: z.boolean(),
     spokenReplies: z.boolean(),
+    approvalMode,
+    replyVoice,
+    voiceAutoSend: z.boolean(),
     fastResponses: z.boolean(),
     actionSpeed: z.enum(['deliberate', 'balanced', 'fast']),
     shortcutStyle: z.enum(['shift', 'alt']),
@@ -53,7 +59,13 @@ export const requestSchema = z.discriminatedUnion('type', [
         'open-logs',
         'open-permissions',
         'main-close',
-        'dictate',
+        'start-voice',
+        'cancel-voice',
+        'preview-voice',
+        'chrome-extension-folder',
+        'chrome-extension-page',
+        'chrome-copy-code',
+        'chrome-disconnect',
         'power-off',
         'clear-annotations',
         'check-update',
@@ -64,6 +76,15 @@ export const requestSchema = z.discriminatedUnion('type', [
     .strict(),
   z.object({ type: z.literal('start'), text: note }).strict(),
   z.object({ type: z.literal('redirect-task'), text: note }).strict(),
+  z
+    .object({
+      type: z.literal('finish-voice'),
+      audio: z
+        .instanceof(ArrayBuffer)
+        .refine((audio) => audio.byteLength >= 200 && audio.byteLength <= 2_000_000),
+    })
+    .strict(),
+  z.object({ type: z.literal('speak-reply'), id }).strict(),
   z
     .object({
       type: z.literal('answer'),
@@ -145,6 +166,8 @@ export type Snapshot = {
   routines: Routine[]
   usage: Record<Provider, { count: number; reset: number; cooldown?: number }>
   update: UpdateState
+  chrome: 'inactive' | 'waiting' | 'connected'
+  voicePhase: 'idle' | 'recording' | 'transcribing'
   onboarding: boolean
   platform: string
   permissions: { screen: boolean; input: boolean }
@@ -152,7 +175,16 @@ export type Snapshot = {
   killShortcut: string
 }
 export type Result =
-  { ok: true; snapshot?: Snapshot; models?: string[]; text?: string } | { ok: false; error: string }
+  | {
+      ok: true
+      snapshot?: Snapshot
+      models?: string[]
+      text?: string
+      audio?: string
+      submitted?: boolean
+      notice?: string
+    }
+  | { ok: false; error: string }
 export type API = {
   request: (request: Request) => Promise<Result>
   subscribe: (listener: (snapshot: Snapshot) => void) => () => void

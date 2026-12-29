@@ -13,7 +13,6 @@ files:
 npmRebuild: false
 asarUnpack:
   - '**/*.node'
-  - '**/node_modules/playwright*/**'
   - '**/node_modules/@nut-tree-fork/**'
 extraResources:
   - from: build
@@ -21,6 +20,8 @@ extraResources:
     filter:
       - icon.png
       - tray*.png
+  - from: chrome-extension
+    to: chrome-extension
 win:
   target: nsis
   icon: build/icon.ico
@@ -41,3 +42,5 @@ mac:
   icon: build/icon.icns
   identity: null
   category: public.app-category.productivity
+  extendInfo:
+    NSMicrophoneUsageDescription: FreeFall records a voice command when you press the microphone button.

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type PointerEvent } from 'react'
 import { api, ApprovalCard, Badge, Brand, states, type Shared } from './common'
 import logo from './assets/logo.webp'
+import { useSpeechAudio, useVoiceInput } from './voice'
 
 export function Widget({ state, send }: Shared) {
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null)
@@ -63,23 +64,56 @@ export function StatusBubble({ state, send }: Shared) {
 
 export function Command({ state, send, error }: Shared) {
   const [text, setText] = useState('')
-  const [hint, setHint] = useState('')
+  const [playbackError, setPlaybackError] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const busy = state.status === 'working'
+  const phase = state.voicePhase
+  const voice = useVoiceInput(phase, (value, sent) => {
+    setText(sent ? '' : value)
+    if (!sent) input.current?.focus()
+  })
+  const player = useSpeechAudio()
+  const reply =
+    state.settings.spokenReplies && state.active?.status === 'complete' ? state.active.id : undefined
+  useEffect(() => {
+    if (!reply || phase !== 'idle') return
+    let current = true
+    setPlaybackError('')
+    void api
+      .request({ type: 'speak-reply', id: reply })
+      .then(async (result) => {
+        if (!current || document.hidden) return
+        if (!result.ok) {
+          setPlaybackError(result.error)
+          return
+        }
+        if (!result.audio) return
+        player.current = new Audio(result.audio)
+        await player.current.play()
+      })
+      .catch(() => {
+        if (current) setPlaybackError('FreeFall could not play the reply.')
+      })
+    return () => {
+      current = false
+      player.current?.pause()
+    }
+  }, [reply, phase, player])
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!text.trim()) return
-    setHint('')
     if (await send({ type: busy ? 'redirect-task' : 'start', text: text.trim() })) setText('')
   }
   useEffect(() => {
     if (!state.approval) input.current?.focus()
   }, [state.approval])
-  const dictate = async () => {
-    input.current?.focus()
-    const result = await api.request({ type: 'dictate' })
-    setHint(result.ok ? (result.text ?? '') : result.error)
-  }
+  const voiceLabel = phase === 'recording' ? 'Finish recording' : 'Record voice command'
+  const voiceStatus =
+    phase === 'recording'
+      ? 'Listening. Press the mic again to finish.'
+      : phase === 'transcribing'
+        ? 'Transcribing your command…'
+        : ''
   return (
     <main
       className="command"
@@ -87,7 +121,8 @@ export function Command({ state, send, error }: Shared) {
       onKeyDown={(event) => {
         if (event.key === 'Escape' && !state.approval) {
           event.preventDefault()
-          void send({ type: busy ? 'stop' : 'hide-command' })
+          if (phase !== 'idle') voice.cancel()
+          else void send({ type: busy ? 'stop' : 'hide-command' })
         }
       }}
     >
@@ -146,10 +181,7 @@ export function Command({ state, send, error }: Shared) {
             <input
               ref={input}
               value={text}
-              onChange={(event) => {
-                setText(event.target.value)
-                setHint('')
-              }}
+              onChange={(event) => setText(event.target.value)}
               maxLength={12000}
               placeholder={busy ? 'Change direction…' : 'Open an app, find a file, or ask a question'}
               aria-label="Task"
@@ -157,10 +189,12 @@ export function Command({ state, send, error }: Shared) {
             {state.settings.voiceEnabled && (
               <button
                 type="button"
-                className="icon-button mic"
-                aria-label="Dictate a command"
-                title={state.platform === 'win32' ? 'Windows voice typing' : 'System dictation'}
-                onClick={() => void dictate()}
+                className={'icon-button mic' + (phase === 'recording' ? ' mic-active' : '')}
+                aria-label={voiceLabel}
+                aria-pressed={phase === 'recording'}
+                disabled={phase === 'transcribing' || voice.opening}
+                title={voiceLabel}
+                onClick={() => void voice.toggle()}
               >
                 <span className="mic-shape" />
               </button>
@@ -174,12 +208,12 @@ export function Command({ state, send, error }: Shared) {
               className="primary send"
               type="submit"
               aria-label={busy ? 'Redirect task' : 'Send command'}
-              disabled={!text.trim()}
+              disabled={!text.trim() || phase !== 'idle'}
             >
               ↑
             </button>
           </form>
-          {!busy && !state.active?.answer && (
+          {!busy && !state.active?.answer && phase === 'idle' && (
             <div className="command-quick" aria-label="Quick actions">
               <button onClick={() => void send({ type: 'start', text: 'Open my default browser' })}>
                 <span aria-hidden="true">↗</span> Browser
@@ -201,9 +235,9 @@ export function Command({ state, send, error }: Shared) {
           )}
         </>
       )}
-      {(error || hint) && (
-        <p className={error ? 'inline-error' : 'muted small'} role={error ? 'alert' : undefined}>
-          {error || hint}
+      {(error || voice.notice || voiceStatus || playbackError) && (
+        <p className={error ? 'inline-error' : 'muted small'} role={error ? 'alert' : 'status'}>
+          {error || voiceStatus || voice.notice || playbackError}
         </p>
       )}
       <footer className="command-footer">

@@ -9,7 +9,7 @@ test('Windows widget onboarding, command execution, provider fallback and histor
   await mkdir(base, { recursive: true })
   const profile = await mkdtemp(join(base, 'profile-'))
   const app = await electron.launch({
-    args: ['.'],
+    args: ['.', '--use-fake-device-for-media-stream'],
     env: { ...process.env, FREEFALL_TEST_USER_DATA: profile },
     timeout: 30000,
   })
@@ -34,14 +34,27 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     }
     await expect(onboarding!.getByRole('switch', { name: 'Launch at sign-in' })).toBeChecked()
 
-    await app.evaluate(() => {
+    await app.evaluate(({ dialog }) => {
+      const original = dialog.showMessageBox.bind(dialog)
+      dialog.showMessageBox = ((...args: unknown[]) => {
+        const options = args.at(-1) as { message?: string }
+        if (options?.message === 'Use Gemini for voice?')
+          return Promise.resolve({ response: 1, checkboxChecked: false })
+        return Reflect.apply(original, dialog, args)
+      }) as typeof dialog.showMessageBox
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = input instanceof Request ? input.url : String(input)
-        if (url.includes('generativelanguage.googleapis.com'))
-          return Response.json({ error: { message: 'temporary limit' } }, { status: 429 })
         const body = JSON.parse(
           String(init?.body ?? (input instanceof Request ? await input.text() : '{}')),
         )
+        if (url.endsWith('gemini-3.5-flash-lite:generateContent')) {
+          const audio = body.contents?.[0]?.parts?.[0]?.inlineData
+          if (audio?.mimeType !== 'audio/webm' || !audio.data || audio.data.length < 200)
+            return Response.json({ error: { message: 'Missing recording' } }, { status: 400 })
+          return Response.json({ candidates: [{ content: { parts: [{ text: 'What time is it?' }] } }] })
+        }
+        if (url.includes('generativelanguage.googleapis.com'))
+          return Response.json({ error: { message: 'temporary limit' } }, { status: 429 })
         if (!url.includes('openrouter.ai') || body.provider?.data_collection !== 'deny')
           return Response.json({ error: 'unexpected request' }, { status: 400 })
         const finished = body.messages?.some((entry: { role: string }) => entry.role === 'tool')
@@ -104,6 +117,24 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     await expect(onboarding!.getByRole('heading', { name: 'AI providers' })).toBeVisible()
     await expect(onboarding!.getByRole('heading', { name: 'Updates' })).toBeVisible()
     await expect(onboarding!.getByText(/Whisper|Chromium/)).toHaveCount(0)
+    await expect(onboarding!.getByRole('combobox', { name: 'When to ask' })).toHaveValue('basic')
+    await onboarding!.getByRole('combobox', { name: 'When to ask' }).selectOption('ask')
+    await command.getByRole('textbox', { name: 'Task' }).fill('What time is it?')
+    await command.getByRole('button', { name: 'Send command' }).click()
+    await expect(command.getByRole('heading', { name: 'Approve this action?' })).toBeVisible()
+    await command.getByRole('button', { name: 'Approve', exact: true }).click()
+    await expect(command.getByRole('status')).not.toBeEmpty()
+    await onboarding!.getByRole('combobox', { name: 'When to ask' }).selectOption('basic')
+    const autoSend = onboarding!.getByRole('switch', { name: 'Run transcribed commands automatically' })
+    await autoSend.press('Space')
+    await expect(autoSend).not.toBeChecked()
+    await command.getByRole('button', { name: 'Record voice command' }).click()
+    await expect(command.getByRole('button', { name: 'Finish recording' })).toBeEnabled()
+    await command.waitForTimeout(750)
+    await command.getByRole('button', { name: 'Finish recording' }).click()
+    await expect(command.getByRole('textbox', { name: 'Task' })).toHaveValue('What time is it?')
+    await expect(onboarding!.getByRole('combobox', { name: 'Reply voice' })).toHaveValue('Sulafat')
+    await expect(onboarding!.getByRole('button', { name: 'Copy link code' })).toBeVisible()
     const path = resolve('test-results', 'freefall-settings.png')
     await onboarding!.screenshot({ path })
     const exit = app.waitForEvent('close')

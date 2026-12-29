@@ -1,6 +1,16 @@
 import { browserName } from '../tools/local/browserApps'
 
 export type DirectCommand = { name: string; input: Record<string, string> }
+const sites: Readonly<Record<string, string>> = {
+  youtube: 'https://www.youtube.com/',
+  google: 'https://www.google.com/',
+  gmail: 'https://mail.google.com/',
+  'google drive': 'https://drive.google.com/',
+  'google maps': 'https://maps.google.com/',
+  github: 'https://github.com/',
+  wikipedia: 'https://www.wikipedia.org/',
+  reddit: 'https://www.reddit.com/',
+}
 
 export function directCommand(text: string): DirectCommand | undefined {
   const command = text
@@ -20,16 +30,30 @@ export function directCommand(text: string): DirectCommand | undefined {
   )
     return { name: 'clear_annotations', input: {} }
 
+  const search = /^search (google|youtube) for (.{1,500})$/i.exec(command)
+  if (search && !/\b(?:and|then)\s+(?:open|click|read|play|download|summarize)\b/i.test(search[2]))
+    return {
+      name: 'browser_search',
+      input: { site: search[1].toLowerCase(), query: search[2].replace(/[?.!]$/, '') },
+    }
+
   const open = /^(?:open|launch|start) (?:up )?(?:(?:my|the) )?(.+)$/i.exec(command)
   if (!open) return
-  const target = open[1]
+  const fullTarget = open[1]
     .replace(/(?:,? please| (?:on my laptop|for me))?[!?]+$/i, '')
     .replace(/(?:,? please| on my laptop| for me)$/i, '')
     .trim()
+  const browserSuffix =
+    / in (?:my |the )?(?:(?:main|regular|signed-in) )?(google chrome|chrome|default browser)\.?$/i.exec(
+      fullTarget,
+    )
+  const target = browserSuffix ? fullTarget.slice(0, browserSuffix.index) : fullTarget
   const name = target.replace(/\.$/, '')
   if (/^(?:(?:my |the )?(?:default|web) browser|browser)$/i.test(name))
     return { name: 'open_default_browser', input: {} }
-  const installed = browserName(name)
+  const installed = browserName(
+    name.replace(/^(?:main |regular |signed-in )(?=(?:google )?chrome$)/i, ''),
+  )
   if (installed) return { name: 'open_app', input: { name: installed } }
   if (
     /^(?:notepad|calculator|paint|file explorer|windows settings|system settings|settings|finder|textedit)$/i.test(
@@ -38,7 +62,12 @@ export function directCommand(text: string): DirectCommand | undefined {
   )
     return { name: 'open_app', input: { name } }
   const address = target.replace(/^(?:the )?(?:website|site) /i, '')
-  if (/^https?:\/\/[^\s]+$/i.test(address)) return { name: 'open_url', input: { url: address } }
+  const option =
+    browserSuffix?.[1].toLowerCase() === 'default browser' ? { browser: 'default' } : undefined
+  const key = address.toLowerCase().replace(/\.$/, '')
+  if (Object.hasOwn(sites, key)) return { name: 'open_url', input: { url: sites[key], ...option } }
+  if (/^https?:\/\/[^\s]+$/i.test(address))
+    return { name: 'open_url', input: { url: address, ...option } }
   if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i.test(address))
-    return { name: 'open_url', input: { url: 'https://' + address } }
+    return { name: 'open_url', input: { url: 'https://' + address, ...option } }
 }

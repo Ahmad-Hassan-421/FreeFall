@@ -1,6 +1,7 @@
 import {
   app,
   BrowserWindow,
+  clipboard,
   dialog,
   globalShortcut,
   ipcMain,
@@ -10,8 +11,8 @@ import {
   shell,
 } from 'electron'
 import { open, realpath, stat } from 'node:fs/promises'
-import { isAbsolute, parse } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
+import { isAbsolute, join, parse } from 'node:path'
+import { randomBytes } from 'node:crypto'
 import { platform, release } from 'node:os'
 import {
   requestSchema,
@@ -24,6 +25,7 @@ import {
   type Status,
 } from '../shared/contracts'
 import { AIClient, eligibleModel, providerName } from './ai/client'
+import { Voice } from './ai/voice'
 import { quotaDay, Router } from './ai/router'
 import { Runner } from './agent/runner'
 import { directCommand } from './agent/direct'
@@ -31,10 +33,11 @@ import { friendlyError } from './agent/safety'
 import { systemPrompt } from './agent/systemPrompt'
 import { Storage } from './storage'
 import { AgentBrowser } from './tools/browser'
+import { ChromeBridge } from './tools/browser/bridge'
 import { Desktop, permissions } from './tools/desktop'
 import { localTools } from './tools/local'
 import { Annotations } from './tools/desktop/annotations'
-import { openNativeInput } from './tools/desktop/native'
+import { launchChrome } from './tools/local/browserApps'
 import { Updates } from './updater'
 import { Windows } from './windows'
 
@@ -52,7 +55,12 @@ if (profile && isAbsolute(profile)) app.setPath('userData', profile)
 async function launch() {
   const storage = new Storage()
   const ai = new AIClient((provider) => storage.key(provider))
-  const browser = new AgentBrowser(storage.root)
+  const voice = new Voice(() => storage.key('gemini'))
+  const bridge = new ChromeBridge(
+    () => storage.chromeCode(),
+    () => publish(),
+  )
+  const browser = new AgentBrowser(bridge)
   const annotations = new Annotations()
   const updates = new Updates(() => publish())
   let closing = false
@@ -71,6 +79,13 @@ async function launch() {
   let stopDisplay = process.platform === 'darwin' ? '⌘⇧Esc' : 'Ctrl+Shift+Esc'
   let history: Conversation[] | undefined
   let observed: Activity[] = []
+  let mic:
+    { owner: Electron.WebContents; expires: NodeJS.Timeout; controller: AbortController } | undefined
+  let voicePhase: Snapshot['voicePhase'] = 'idle'
+  let speaking: AbortController | undefined
+  let spokenId: string | undefined
+  let linkOnClipboard: string | undefined
+  let clearLinkTimer: NodeJS.Timeout | undefined
 
   const router = new Router(ai, (attempt, model) => {
     provider = attempt
@@ -95,6 +110,7 @@ async function launch() {
     powerOff: () => app.quit(),
     newTask: () => showCommand(),
     clearAnnotations: () => annotations.clear(),
+    commandHidden: cancelVoice,
   })
   const desktop = new Desktop(
     (run) => areas.hideForCapture(run, annotations.window),
@@ -151,6 +167,8 @@ async function launch() {
       keys: { gemini: storage.masked('gemini'), openrouter: storage.masked('openrouter') },
       usage,
       update: updates.state,
+      chrome: bridge.state,
+      voicePhase,
       platform: process.platform,
       onboarding: !storage.get('onboarded', false),
       permissions: permissions(),
@@ -179,6 +197,7 @@ async function launch() {
   }
 
   function stop() {
+    cancelVoice()
     pendingText = undefined
     runner.stop()
     void desktop.release()
@@ -224,6 +243,7 @@ async function launch() {
       areas.showPanel('settings')
       throw new Error('Add a Gemini or OpenRouter key for AI tasks.')
     }
+    speaking?.abort()
     if (task) {
       if (!redirect) throw new Error('Stop or redirect the current task first.')
       pendingText = text
@@ -329,10 +349,74 @@ async function launch() {
     return response.response === 1
   }
 
-  session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) =>
-    callback(false),
+  async function authorizeVoice(owner: BrowserWindow | null) {
+    if (!storage.key('gemini')) throw new Error('Add a Gemini key in Settings to use voice.')
+    if (storage.get('cloudVoiceConsent', false)) return true
+    if (
+      !(await confirm(
+        owner,
+        'Use Gemini for voice?',
+        'FreeFall sends each recorded command and the text of any spoken reply or preview to Google Gemini. It uses your Gemini key. You can turn voice features off in Settings.',
+        'Enable voice',
+      ))
+    )
+      return false
+    if (closing) return false
+    storage.set('cloudVoiceConsent', true)
+    return true
+  }
+
+  function cancelVoice() {
+    if (mic) {
+      clearTimeout(mic.expires)
+      mic.controller.abort(new Error('Voice command canceled.'))
+      mic = undefined
+      voicePhase = 'idle'
+      publish()
+    }
+    speaking?.abort(new Error('Voice playback canceled.'))
+  }
+
+  async function speak(text: string) {
+    speaking?.abort()
+    const current = new AbortController()
+    speaking = current
+    try {
+      return await voice.speak(storage.clean(text), storage.settings.replyVoice, current.signal)
+    } catch (error) {
+      if (!current.signal.aborted) throw error
+      return undefined
+    } finally {
+      if (speaking === current) speaking = undefined
+    }
+  }
+
+  async function clearChromeClipboard(code = linkOnClipboard) {
+    if (!code || linkOnClipboard !== code) return
+    clearTimeout(clearLinkTimer)
+    linkOnClipboard = undefined
+    if ((await clipboard.readText()) === code) await clipboard.clear()
+  }
+
+  session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
+    callback(
+      permission === 'media' &&
+        mic?.owner === contents &&
+        voicePhase === 'recording' &&
+        details.isMainFrame &&
+        'mediaTypes' in details &&
+        details.mediaTypes?.length === 1 &&
+        details.mediaTypes[0] === 'audio',
+    )
+  })
+  session.defaultSession.setPermissionCheckHandler(
+    (contents, permission, _origin, details) =>
+      permission === 'media' &&
+      Boolean(mic && mic.owner === contents) &&
+      voicePhase === 'recording' &&
+      details.isMainFrame &&
+      details.mediaType === 'audio',
   )
-  session.defaultSession.setPermissionCheckHandler(() => false)
 
   ipcMain.handle('freefall:request', async (event, payload: unknown): Promise<Result> => {
     if (!areas.owns(event.sender) || !event.senderFrame || event.senderFrame.parent)
@@ -400,13 +484,103 @@ async function launch() {
             updates.install()
           }
           break
-        case 'dictate':
-          if (process.platform !== 'win32')
-            return { ok: true, text: 'Use the macOS Dictation shortcut with the command field focused.' }
-          owner?.focus()
-          await delay(35)
-          openNativeInput().keyTap('h', 'command')
-          return { ok: true, text: 'Speak using Windows voice typing.' }
+        case 'start-voice':
+          if (!areas.isCommand(event.sender) || !storage.settings.voiceEnabled || mic)
+            throw new Error('Open the command box and enable microphone commands in Settings.')
+          if (!(await authorizeVoice(owner))) return { ok: false, error: 'Voice setup canceled.' }
+          if (closing || !owner?.isVisible() || mic)
+            return { ok: false, error: 'Voice command canceled.' }
+          speaking?.abort()
+          mic = {
+            owner: event.sender,
+            controller: new AbortController(),
+            expires: setTimeout(cancelVoice, 31000),
+          }
+          voicePhase = 'recording'
+          break
+        case 'cancel-voice':
+          if (areas.isCommand(event.sender)) cancelVoice()
+          break
+        case 'finish-voice': {
+          const current = mic
+          if (!current || current.owner !== event.sender || voicePhase !== 'recording')
+            throw new Error('Start a new recording from the command box.')
+          clearTimeout(current.expires)
+          voicePhase = 'transcribing'
+          publish()
+          try {
+            const text = await voice.transcribe(request.audio, current.controller.signal)
+            current.controller.signal.throwIfAborted()
+            if (storage.settings.voiceAutoSend) {
+              mic = undefined
+              voicePhase = 'idle'
+              try {
+                start(text, Boolean(task))
+                return { ok: true, text, submitted: true }
+              } catch (error) {
+                return { ok: true, text, notice: friendlyError(error) }
+              }
+            }
+            return { ok: true, text }
+          } finally {
+            if (mic === current) {
+              mic = undefined
+              voicePhase = 'idle'
+            }
+            publish()
+          }
+        }
+        case 'preview-voice':
+          if (!areas.isPanel(event.sender)) throw new Error('Open Settings to preview a voice.')
+          if (!(await authorizeVoice(owner))) return { ok: true }
+          return { ok: true, audio: await speak('Hi, I’m FreeFall. What would you like to do today?') }
+        case 'speak-reply':
+          if (
+            closing ||
+            !areas.isCommand(event.sender) ||
+            !owner?.isVisible() ||
+            mic ||
+            !storage.settings.spokenReplies ||
+            !storage.get('cloudVoiceConsent', false) ||
+            active?.id !== request.id ||
+            active.status !== 'complete' ||
+            !active.answer ||
+            spokenId === active.id
+          )
+            return { ok: true }
+          spokenId = active.id
+          return { ok: true, audio: await speak(active.answer) }
+        case 'chrome-extension-folder': {
+          if (!areas.isPanel(event.sender)) throw new Error('Open Chrome setup in Settings.')
+          const error = await shell.openPath(
+            join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'chrome-extension'),
+          )
+          if (error) throw new Error(error)
+          break
+        }
+        case 'chrome-extension-page':
+          if (!areas.isPanel(event.sender)) throw new Error('Open Chrome setup in Settings.')
+          if (!(await launchChrome('chrome://extensions/')))
+            throw new Error('Google Chrome could not be located.')
+          break
+        case 'chrome-copy-code': {
+          if (!areas.isPanel(event.sender)) throw new Error('Open Chrome setup in Settings.')
+          const code = storage.chromeCode() ?? 'ff-link-' + randomBytes(32).toString('base64url')
+          await bridge.start()
+          storage.setChromeCode(code)
+          linkOnClipboard = code
+          await clipboard.writeText(code)
+          clearTimeout(clearLinkTimer)
+          clearLinkTimer = setTimeout(
+            () => void clearChromeClipboard(code).catch(() => undefined),
+            90000,
+          ).unref()
+          break
+        }
+        case 'chrome-disconnect':
+          if (!areas.isPanel(event.sender)) throw new Error('Open Chrome setup in Settings.')
+          bridge.disconnect()
+          break
         case 'answer': {
           const decisions: Record<Approval['kind'], string[]> = {
             risk: ['approve', 'deny', 'takeover'],
@@ -426,6 +600,9 @@ async function launch() {
           break
         }
         case 'settings':
+          if (request.settings.spokenReplies && !(await authorizeVoice(owner))) return { ok: true }
+          if (request.settings.voiceEnabled === false || request.settings.spokenReplies === false)
+            cancelVoice()
           storage.updateSettings(request.settings)
           if (request.settings.launchAtLogin !== undefined && storage.get('onboarded', false))
             loginSetting()
@@ -514,6 +691,7 @@ async function launch() {
 
   colorSetting()
   areas.start()
+  if (storage.chromeCode()) void bridge.start().catch(() => undefined)
   registerShortcut()
   if (!globalShortcut.register(preferredStop, stop)) {
     stopDisplay = globalShortcut.register(alternateStop, stop)
@@ -533,10 +711,12 @@ async function launch() {
     closing = true
     pendingText = undefined
     runner.stop()
+    cancelVoice()
+    bridge.close()
     annotations.clear()
     areas.quit()
     globalShortcut.unregisterAll()
-    void Promise.allSettled([task, desktop.release(), browser.close()]).then(() => {
+    void Promise.allSettled([task, desktop.release(), clearChromeClipboard()]).then(() => {
       storage.db.close()
       quitReady = true
       app.quit()

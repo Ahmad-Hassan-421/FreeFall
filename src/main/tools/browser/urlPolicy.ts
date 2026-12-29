@@ -1,6 +1,16 @@
 import { lookup } from 'node:dns/promises'
 import ipaddr from 'ipaddr.js'
 
+export function sensitiveWebAction(input: string) {
+  const url = new URL(input)
+  const path = url.pathname.replace(/%[a-f\d]{2}/gi, (part) =>
+    String.fromCharCode(parseInt(part.slice(1), 16)),
+  )
+  const action =
+    /(?:^|[\W_])(?:delete|remove|purchase|checkout|transfer|unsubscribe|logout|revoke|confirm|authorize|action|token)(?:[\W_]|$)/i
+  return action.test(path) || [...url.searchParams.keys()].some((key) => action.test(key))
+}
+
 export function publicAddress(address: string) {
   if (!ipaddr.isValid(address)) return false
   return ipaddr.process(address).range() === 'unicast'

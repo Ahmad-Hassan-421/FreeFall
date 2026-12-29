@@ -58,16 +58,14 @@ export class Desktop {
   ) {
     if (!permissions().screen)
       throw new Error('Allow Screen Recording for FreeFall in System Settings and reopen the app.')
-    if (this.settings().askScreenshot) {
-      const answer = await ctx.approve({
-        kind: 'risk',
-        title: 'Share a desktop screenshot?',
-        detail:
-          'The primary display may include private information. The image goes to the active AI provider and stays in local history.',
-        target: 'Primary display',
-      })
-      if (answer.decision !== 'approve') return { text: 'The user declined to share a screenshot.' }
-    }
+    const approved = await ctx.permit(this.settings().askScreenshot ? 'confirm' : 'allow', {
+      kind: 'risk',
+      title: 'Share a desktop screenshot?',
+      detail:
+        'The primary display may include private information. The image goes to the active AI provider and stays in local history.',
+      target: 'Primary display',
+    })
+    if (!approved) return { text: 'The user declined to share a screenshot.', failed: true }
     ctx.signal.throwIfAborted()
     const display = screen.getPrimaryDisplay()
     const max = this.settings().screenshotSize
@@ -204,7 +202,7 @@ export class Desktop {
         description:
           'Capture the primary display for the AI provider. An optional grid helps judge coordinates.',
         schema: z.object({ grid: z.boolean().optional() }).strict(),
-        risk: 'allow',
+        risk: 'classify',
         summary: () => 'Capturing the primary display',
         run: ({ grid }, ctx) => this.capture(ctx, Boolean(grid)),
       }),
@@ -215,7 +213,7 @@ export class Desktop {
           .object({ x1: axis, y1: axis, x2: axis, y2: axis })
           .strict()
           .refine(({ x1, x2, y1, y2 }) => x2 - x1 >= 10 && y2 - y1 >= 10),
-        risk: 'allow',
+        risk: 'classify',
         summary: () => 'Zooming into the primary display',
         run: (rect, ctx) => this.capture(ctx, false, rect),
       }),

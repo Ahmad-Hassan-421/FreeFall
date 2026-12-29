@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { Provider, Settings } from '../shared/contracts'
 import { api, elapsed, KeyForm, providerName, Toggle, type Shared } from './common'
+import { useSpeechAudio } from './voice'
 
 function ModelChoices({ state, send, provider }: Omit<Shared, 'error'> & { provider: Provider }) {
   const [models, setModels] = useState<string[]>()
@@ -54,6 +55,32 @@ function ModelChoices({ state, send, provider }: Omit<Shared, 'error'> & { provi
 export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
   const settings = state.settings
   const update = (patch: Partial<Settings>) => void send({ type: 'settings', settings: patch })
+  const [codeCopied, setCodeCopied] = useState(false)
+  const [preview, setPreview] = useState('')
+  const [previewBusy, setPreviewBusy] = useState(false)
+  const speaker = useSpeechAudio()
+  async function previewVoice() {
+    if (speaker.current && !speaker.current.paused) {
+      speaker.current.pause()
+      setPreview('')
+      return
+    }
+    setPreviewBusy(true)
+    setPreview('Generating a voice sample…')
+    try {
+      const result = await api.request({ type: 'preview-voice' })
+      if (result.ok && result.audio && !document.hidden) {
+        speaker.current = new Audio(result.audio)
+        speaker.current.onended = () => setPreview('')
+        await speaker.current.play()
+      }
+      setPreview(result.ok ? '' : result.error)
+    } catch {
+      setPreview('FreeFall could not play the voice sample.')
+    } finally {
+      setPreviewBusy(false)
+    }
+  }
   return (
     <div className="settings">
       <section className="surface">
@@ -94,6 +121,106 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
         </div>
         {state.update.phase === 'downloading' && (
           <progress aria-label="Update download progress" max={100} value={state.update.progress} />
+        )}
+      </section>
+      <section className="surface">
+        <h2>Approvals</h2>
+        <label className="field">
+          When to ask
+          <select
+            value={settings.approvalMode}
+            onChange={(event) =>
+              update({ approvalMode: event.target.value as Settings['approvalMode'] })
+            }
+          >
+            <option value="all">Approve everything</option>
+            <option value="basic">Approve all basic commands</option>
+            <option value="ask">Ask every time</option>
+          </select>
+        </label>
+        <p className="small muted">
+          Opening apps and sites and following ordinary page links count as basic commands. Purchases,
+          sends, deletions, and uncertain controls always require your approval.
+        </p>
+      </section>
+      <section className="surface">
+        <h2>Voice</h2>
+        <Toggle
+          label="Microphone commands"
+          checked={settings.voiceEnabled}
+          onChange={(value) => update({ voiceEnabled: value })}
+        />
+        <Toggle
+          label="Run transcribed commands automatically"
+          checked={settings.voiceAutoSend}
+          onChange={(value) => update({ voiceAutoSend: value })}
+        />
+        <Toggle
+          label="Speak completed replies"
+          checked={settings.spokenReplies}
+          onChange={(value) => update({ spokenReplies: value })}
+        />
+        <label className="field">
+          Reply voice
+          <select
+            value={settings.replyVoice}
+            onChange={(event) => update({ replyVoice: event.target.value as Settings['replyVoice'] })}
+          >
+            <option value="Sulafat">Sulafat · warm</option>
+            <option value="Aoede">Aoede · breezy</option>
+            <option value="Kore">Kore · firm</option>
+          </select>
+        </label>
+        <button onClick={() => void previewVoice()} disabled={previewBusy}>
+          Preview voice
+        </button>
+        {preview && (
+          <p className="small muted" role="status">
+            {preview}
+          </p>
+        )}
+        <p className="small muted">
+          Use the mic in the command box to start and finish a recording. Voice uses your Gemini key and
+          an internet connection.
+        </p>
+      </section>
+      <section className="surface">
+        <h2>Chrome</h2>
+        <p className="muted" role="status">
+          {state.chrome === 'connected'
+            ? 'Chrome tab connected.'
+            : 'Chrome tab control is disconnected.'}
+        </p>
+        <p>
+          FreeFall opens websites in your regular Chrome profile. To have it read or click inside a tab,
+          set up the FreeFall Chrome Link extension once.
+        </p>
+        <ol>
+          <li>Open Chrome extensions, turn on Developer mode, then choose Load unpacked.</li>
+          <li>Choose the folder opened by the Extension folder button.</li>
+          <li>
+            Copy the link code. Open FreeFall Chrome Link from Chrome’s Extensions menu, paste the code,
+            and select Connect this tab.
+          </li>
+        </ol>
+        <div className="actions">
+          <button onClick={() => void send({ type: 'chrome-extension-page' })}>
+            Open Chrome extensions
+          </button>
+          <button onClick={() => void send({ type: 'chrome-extension-folder' })}>
+            Extension folder
+          </button>
+          <button onClick={async () => setCodeCopied(await send({ type: 'chrome-copy-code' }))}>
+            {codeCopied ? 'Copy link code again' : 'Copy link code'}
+          </button>
+          {state.chrome === 'connected' && (
+            <button onClick={() => void send({ type: 'chrome-disconnect' })}>Disconnect tab</button>
+          )}
+        </div>
+        {codeCopied && (
+          <p className="small muted" role="status">
+            Link code copied. Paste it into FreeFall Chrome Link within 90 seconds.
+          </p>
         )}
       </section>
       <section className="surface">
@@ -198,11 +325,6 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
             </select>
           </label>
         </div>
-        <Toggle
-          label="Speak completed replies"
-          checked={settings.spokenReplies}
-          onChange={(value) => update({ spokenReplies: value })}
-        />
         <div className="shortcuts">
           <span>
             Open command box <kbd>{state.shortcut}</kbd>

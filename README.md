@@ -1,10 +1,10 @@
 # FreeFall
 
-FreeFall is a local desktop assistant for Windows and macOS. Click the floating logo to open a command box. FreeFall can open apps and URLs, work in folders you approve, browse in a separate profile in an installed browser, and capture the primary display with your permission.
+FreeFall is a desktop assistant for Windows and macOS. Click the floating logo to open the command box. FreeFall can open apps and websites, work in folders you approve, use a connected tab in your regular Chrome, and capture the primary display with your permission.
 
 ## Install on Windows
 
-1. Run `FreeFall Setup 0.2.1.exe` and finish the installer. This build is unsigned. Windows may ask you to review it before running it.
+1. Download the Windows installer from [GitHub Releases](https://github.com/Ahmad-Hassan-421/FreeFall/releases/latest) and run it. Windows may show a prompt because the installer is unsigned.
 2. Open **FreeFall** from the desktop shortcut or the Start menu. The round FreeFall logo sits at the edge of the desktop. Drag it to another edge if you prefer.
 3. In setup, choose **Import keys from my .env file** and select your existing `.env.txt` or `.env` in the project folder. You can also paste your Gemini and OpenRouter keys individually.
 4. Read the privacy notice and choose whether FreeFall starts at Windows sign-in. Launch at sign-in is enabled by default and can be changed under **Settings → Desktop widget**.
@@ -14,7 +14,7 @@ If you hid the widget, click the FreeFall icon in the Windows notification area 
 
 ## Update inside FreeFall
 
-Install version 0.2.1 once to add the updater. In later versions, open **Settings → Updates**, choose **Check for updates**, then **Download update** and **Restart and install**. Updates use FreeFall’s public GitHub Releases and keep your local profile. Current Windows builds use the NSIS installer.
+If you have version 0.2.1 or later installed, open **Settings → Updates**, choose **Check for updates**, then **Download update** and **Restart and install**. Updates use FreeFall’s public GitHub Releases and keep your local profile. Current Windows builds use the NSIS installer.
 
 Turning FreeFall off exits every FreeFall process. The optional sign-in setting controls whether it starts again after a Windows sign-in. Use the desktop shortcut to reopen it during the current session.
 
@@ -25,18 +25,29 @@ See [the Skydive feature comparison](SKYDIVE_FEATURES.md) for available equivale
 | Action                        | How                                                                                                                                   |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
 | Open or close the command box | Click the widget or press **Ctrl+Shift+Space** on Windows or **Cmd+Shift+Space** on macOS                                             |
-| Turn FreeFall off             | Use the widget power button or choose **Turn off FreeFall** in its menu. This exits FreeFall and closes its separate browser session. |
+| Turn FreeFall off             | Use the command box power button or choose **Turn off FreeFall** in the widget menu. This exits FreeFall and disconnects Chrome.      |
 | Stop or redirect a task       | Click **Stop**, press **Esc** twice, or enter new instructions and select **Redirect task**.                                          |
-| Speak a command               | Use the microphone button or **Win+H** in the command field. Send the dictated text when it is ready.                                 |
+| Speak a command               | Click the microphone, speak, then click it again. In **Settings → Voice**, turn off automatic sending to review the transcript first. |
 | Send a typed command          | Press **Enter** in the command box                                                                                                    |
 | Permit a risky action         | Check the action and target, then choose **Approve**, **Deny**, or **Take over**                                                      |
 
 The default stop shortcut is **Ctrl/Cmd+Shift+Esc**. If the OS already owns it, FreeFall tries **Ctrl/Cmd+Alt+Esc**. **Esc twice** works during an active task if the OS lets FreeFall register it.
 
-## Browser, voice, and desktop permissions
+## Connect your Chrome tab
 
-- **Browser.** Basic launch commands use Windows directly. Website actions open a separate profile in an installed Chrome, Edge, or Brave. FreeFall blocks private and local network destinations in that session.
-- **Dictation.** The command box uses the operating system’s dictation. Windows voice typing uses Microsoft’s online speech recognition. FreeFall receives the resulting text in the command field. [Microsoft voice typing](https://support.microsoft.com/en-us/accessibility/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc).
+Commands such as **Open YouTube in Chrome** use the regular Chrome profile. To let FreeFall read or click inside a tab, install FreeFall Chrome Link once.
+
+1. In **Settings → Chrome**, choose **Open Chrome extensions** and **Extension folder**.
+2. Turn on **Developer mode** on Chrome’s Extensions page. Choose **Load unpacked** and select the folder opened by FreeFall.
+3. Choose **Copy link code** in FreeFall. Go to the tab you want to use, open **FreeFall Chrome Link** from Chrome’s Extensions menu, paste the code, and choose **Connect this tab**.
+4. Try **Read the connected tab** or **Click the About link in the connected tab**. Connect again after switching to another site or tab.
+
+The extension can read visible text and use controls on the connected tab. Sign-in and payment pages require you to take over. Tab access times out after five minutes of inactivity. You can disconnect from Settings or the extension.
+
+## Voice, approvals, and desktop access
+
+- **Approvals.** Choose **Approve everything**, **Approve all basic commands**, or **Ask every time** under **Settings → Approvals**. The default is **Approve all basic commands**. Sensitive actions, including sending, deleting, and uncertain clicks, still require review in every mode.
+- **Voice.** The first use asks for permission to send a recorded command or reply text to Gemini. Recording is limited to 25 seconds, and the microphone releases when you finish or cancel. In **Settings → Voice**, enable **Speak completed replies** and preview Sulafat, Aoede, or Kore. Voice requires an internet connection and uses your Gemini project’s quota.
 - **Files.** Add folders such as Downloads in **Settings → Privacy and limits**. The default scratch folder is `Documents/FreeFall/workspace`. FreeFall asks before overwriting, moving, or trashing files.
 - **Desktop.** FreeFall supports approved input in common productivity apps such as Calculator, Settings, Notepad, TextEdit, Paint, and Office. Ask it to point to a control or draw a circle for visual guidance. Use **Clear screen annotations** in the widget menu to remove the overlay. Enter credentials and payment details yourself through **Take over**.
 - **macOS.** Build the DMG on a Mac, then drag FreeFall into Applications. Allow **Screen Recording** and **Accessibility** under **System Settings → Privacy & Security** and reopen FreeFall. The macOS package is unsigned. Windows desktop input cannot control apps running as Administrator.
@@ -79,4 +90,4 @@ To publish a Windows update, bump the version and run **Windows release** from t
 
 Windows installers go in `dist/`. Use `npm run dist:mac` on macOS for the arm64 and x64 DMGs. Only packaged builds register launch at sign-in.
 
-FreeFall stores credentials with Electron Safe Storage and keeps history in its local SQLite database. The repository and installer exclude credential files, history, logs, and downloaded models. FreeFall has no hosted backend. The dedicated browser uses a temporary, authenticated loopback proxy in the app process to enforce destination restrictions.
+FreeFall stores credentials with Electron Safe Storage and keeps history in its local SQLite database. The repository and installer exclude credential files, history, and logs. The Chrome extension uses a paired loopback connection on the same computer.

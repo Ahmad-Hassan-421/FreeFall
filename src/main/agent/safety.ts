@@ -1,12 +1,22 @@
 import type { z } from 'zod'
-import type { Approval } from '../../shared/contracts'
+import type { Approval, ApprovalMode } from '../../shared/contracts'
 
 export type ToolOutput = { text: string; image?: string; failed?: boolean }
-export type Risk = 'allow' | 'confirm' | 'deny'
+export type Risk = 'allow' | 'ordinary' | 'confirm' | 'classify' | 'deny'
+export type ActionRisk = Exclude<Risk, 'classify' | 'deny'>
 export type RequestApproval = (
   approval: Omit<Approval, 'id' | 'createdAt'>,
 ) => Promise<{ decision: string; text?: string }>
-export type Context = { signal: AbortSignal; approve: RequestApproval }
+export type Context = {
+  signal: AbortSignal
+  approve: RequestApproval
+  permit: (risk: ActionRisk, approval: Omit<Approval, 'id' | 'createdAt'>) => Promise<boolean>
+}
+
+export function needsApproval(risk: Exclude<Risk, 'deny'>, mode: ApprovalMode) {
+  if (risk === 'classify') return false
+  return risk === 'confirm' || mode === 'ask' || (risk === 'ordinary' && mode === 'basic')
+}
 export type Tool<Input = unknown> = {
   name: string
   description: string
@@ -52,7 +62,7 @@ export function looksSensitive(text: string) {
       text,
     ) ||
     /\b(?:\d[ -]?){13,19}\b/.test(text) ||
-    /AIza[\w-]{20,}|sk-or-v1-[\w-]{16,}/.test(text)
+    /AIza[\w-]{20,}|sk-or-v1-[\w-]{16,}|ff-link-[\w-]{43}/.test(text)
   )
 }
 

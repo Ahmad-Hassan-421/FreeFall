@@ -46,7 +46,7 @@ export function Onboarding({ state, send, error }: Shared) {
           {current === 'Welcome' && (
             <>
               <h1>Meet FreeFall</h1>
-              <p>Open apps, find files, and work in a dedicated browser from a floating widget.</p>
+              <p>Open apps, find files, and work in Chrome from a floating widget.</p>
               <div className="info-block">
                 <strong>Open the command box anywhere</strong>
                 <kbd>{state.shortcut}</kbd>

@@ -65,3 +65,10 @@
 - Added the redesigned command panel, local quick actions, system dictation, on-screen annotations, configurable action speed, task redirection, and in-app updates.
 - Reduced initial renderer JavaScript from about 966 kB to 664 kB and moved the dashboard and AI client to lazy loading.
 - All 30 unit tests and the isolated Windows workflow test passed. Native dictation and macOS remain manual checks.
+
+## 0.3.0 · Regular Chrome, approvals, and voice
+
+- Website launches use the installed Chrome profile. The bundled FreeFall Chrome Link extension gives FreeFall access to a tab selected by the user.
+- Added three approval presets with confirmation for sensitive actions. Denying a risky action stops the current task.
+- Added microphone recordings to the command box and Gemini spoken replies with three voice choices. Verified Gemini speech synthesis and transcription with a synthetic command.
+- Playwright is now a development dependency. FreeFall no longer starts an isolated browser process for web tasks.

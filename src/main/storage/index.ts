@@ -53,6 +53,9 @@ export class Storage {
       startOn: false,
       voiceEnabled: true,
       spokenReplies: false,
+      approvalMode: 'basic',
+      replyVoice: 'Sulafat',
+      voiceAutoSend: true,
       fastResponses: true,
       actionSpeed: 'balanced',
       shortcutStyle: 'shift',
@@ -123,6 +126,21 @@ export class Storage {
     )
   }
 
+  chromeCode() {
+    const stored = this.get('chrome-code', '')
+    if (!stored || !this.keychainAvailable()) return undefined
+    try {
+      return safeStorage.decryptString(Buffer.from(stored, 'base64'))
+    } catch {
+      return undefined
+    }
+  }
+
+  setChromeCode(code: string) {
+    if (!this.keychainAvailable()) throw new Error('Unlock encrypted storage before pairing Chrome.')
+    this.set('chrome-code', safeStorage.encryptString(code).toString('base64'))
+  }
+
   key(provider: Provider) {
     const stored = this.get<string | undefined>('key:' + provider, undefined)
     if (!stored || !this.keychainAvailable()) return this.development[names[provider]]?.trim()
@@ -175,6 +193,7 @@ export class Storage {
       if (key) result = result.replaceAll(key, '[redacted]')
     }
     return result
+      .replace(/\bff-link-[A-Za-z0-9_-]{43}/g, '[redacted Chrome code]')
       .replace(/(?:AIza[\w-]{20,}|sk-or-v1-[\w-]{16,})/g, '[redacted key]')
       .replace(
         /\b(password|api[_ -]?key|access[_ -]?token|otp|passcode)(\s*[:=]\s*)([^\s,;]+)(?=\s|$)/gi,

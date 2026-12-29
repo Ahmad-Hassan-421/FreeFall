@@ -1,4 +1,4 @@
-import { lazy, StrictMode, Suspense, useCallback, useEffect, useRef, useState } from 'react'
+import { lazy, StrictMode, Suspense, useCallback, useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Snapshot, View } from '../shared/contracts'
 import { api, type Send } from './common'
@@ -52,19 +52,6 @@ function App() {
     media.addEventListener('change', apply)
     return () => media.removeEventListener('change', apply)
   }, [state?.settings.appearance])
-  const spoken = useRef<string | undefined>(undefined)
-  useEffect(() => {
-    if (
-      view !== 'command' ||
-      !state?.settings.spokenReplies ||
-      state.active?.status !== 'complete' ||
-      !state.active.answer ||
-      spoken.current === state.active.id
-    )
-      return
-    spoken.current = state.active.id
-    speechSynthesis.speak(new SpeechSynthesisUtterance(state.active.answer))
-  }, [view, state?.settings.spokenReplies, state?.active])
   if (!state) return null
   if (view === 'widget') return <Widget state={state} send={send} error={error} />
   if (view === 'status') return <StatusBubble state={state} send={send} error={error} />

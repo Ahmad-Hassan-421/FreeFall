@@ -27,6 +27,7 @@ export class Windows {
       stop: () => void
       newTask: () => void
       clearAnnotations: () => void
+      commandHidden: () => void
     },
   ) {}
 
@@ -124,12 +125,17 @@ export class Windows {
     return Boolean(this.panel && !this.panel.isDestroyed() && this.panel.webContents === contents)
   }
 
+  isCommand(contents: Electron.WebContents) {
+    return Boolean(this.command && !this.command.isDestroyed() && this.command.webContents === contents)
+  }
+
   showWidget() {
     this.widget?.showInactive()
     this.refreshTray()
   }
 
   private hideWidget() {
+    this.handlers.commandHidden()
     this.widget?.hide()
     this.command?.hide()
     this.activity?.hide()
@@ -253,8 +259,7 @@ export class Windows {
 
   showCommand(toggle = false) {
     if (toggle && this.command?.isVisible()) {
-      this.command.hide()
-      this.showActivity()
+      this.hideCommand()
       return
     }
     this.showWidget()
@@ -280,7 +285,7 @@ export class Windows {
     this.command.on('close', (event) => {
       if (!this.quitting) {
         event.preventDefault()
-        this.command?.hide()
+        this.hideCommand()
       }
     })
     this.positionCommand()
@@ -291,6 +296,7 @@ export class Windows {
   }
 
   hideCommand() {
+    this.handlers.commandHidden()
     this.command?.hide()
     this.showActivity()
   }
