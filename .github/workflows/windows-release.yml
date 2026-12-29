@@ -1,0 +1,61 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: freefall-windows-release
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts --no-fund
+      - name: Verify source
+        run: |
+          npm run lint
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          npm test
+      - name: Build installer
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: npm run dist:win
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Get-Content -LiteralPath 'package.json' -Raw | ConvertFrom-Json).version
+          $tag = "v$version"
+          $metadata = Get-Content -LiteralPath 'dist/latest.yml' -Raw
+          $asset = [regex]::Match($metadata, '(?m)^path: (FreeFall-Setup-[0-9.]+\.exe)\s*$').Groups[1].Value
+          if ($asset -ne "FreeFall-Setup-$version.exe") { throw 'Invalid update metadata' }
+          $local = "dist/FreeFall Setup $version.exe"
+          $digest = [Convert]::ToBase64String([Convert]::FromHexString((Get-FileHash -LiteralPath $local -Algorithm SHA512).Hash))
+          if ($metadata -notmatch [Regex]::Escape($digest)) { throw 'Installer checksum does not match update metadata' }
+          Copy-Item -LiteralPath $local -Destination (Join-Path 'dist' $asset)
+          Copy-Item -LiteralPath "$local.blockmap" -Destination (Join-Path 'dist' "$asset.blockmap")
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $existing = $releases | Where-Object tag_name -eq $tag | Select-Object -First 1
+          if ($existing -and -not $existing.draft) { throw "$tag is already published" }
+          if ($existing) {
+            gh release edit $tag --target $env:GITHUB_SHA
+          } else {
+            gh release create $tag --draft --target $env:GITHUB_SHA --title "FreeFall $version" --generate-notes
+          }
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release upload $tag "dist/$asset" "dist/$asset.blockmap" 'dist/latest.yml' --clobber
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          gh release edit $tag --draft=false --latest

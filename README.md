@@ -75,7 +75,7 @@ npm run test:e2e
 npm run dist:win
 ```
 
-To publish a Windows update, bump the app version and build the Windows installer. Attach `latest.yml`, the installer under the filename listed in its `path` field, and the matching `.exe.blockmap` to a public GitHub Release with the tag `v<version>`.
+To publish a Windows update, bump the version and run **Windows release** from the repository’s Actions tab. The workflow tests the source and publishes the installer, update manifest, and block map together under `v<version>`.
 
 Windows installers go in `dist/`. Use `npm run dist:mac` on macOS for the arm64 and x64 DMGs. Only packaged builds register launch at sign-in.
 
