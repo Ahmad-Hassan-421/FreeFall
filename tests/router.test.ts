@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { Router, quotaDay } from '../src/main/ai/router'
-import { ProviderError, type Reply } from '../src/main/ai/client'
+import { ProviderError, type Message, type Reply } from '../src/main/ai/client'
 import type { Settings } from '../src/shared/contracts'
 const settings: Settings = {
   provider: 'gemini',
@@ -27,8 +27,67 @@ const modelReply: Reply = {
   calls: [],
 }
 const signal = () => new AbortController().signal
+const fallbackReply: Reply = {
+  provider: 'gemini',
+  model: settings.geminiFallback,
+  text: '',
+  calls: [
+    {
+      id: 'call-time',
+      type: 'function',
+      function: { name: 'get_time', arguments: '{}' },
+      extra_content: { google: { thought_signature: 'opaque-test-metadata' } },
+    },
+  ],
+}
+
+function toolHistory(reply: Reply): Message[] {
+  return [
+    { role: 'user', content: 'What time is it?' },
+    { role: 'assistant', content: null, tool_calls: reply.calls },
+    { role: 'tool', tool_call_id: 'call-time', content: '9:41 AM' },
+  ]
+}
 
 describe('provider routing', () => {
+  it('keeps the fallback model for its tool result and preserves its metadata', async () => {
+    const request = vi
+      .fn()
+      .mockRejectedValueOnce(new ProviderError(429, 'primary model limited'))
+      .mockResolvedValueOnce(fallbackReply)
+      .mockResolvedValueOnce({ ...fallbackReply, calls: [], text: 'It is 9:41 AM.' })
+    const router = new Router({ chat: request }, vi.fn())
+    const reply = await router.chat(settings, [], [], signal())
+    await router.chat(settings, toolHistory(reply), [], signal(), undefined, reply)
+    expect(request.mock.calls.map(([, model]) => model)).toEqual([
+      settings.geminiModel,
+      settings.geminiFallback,
+      settings.geminiFallback,
+    ])
+    expect(request.mock.calls[2][2]).toEqual(toolHistory(fallbackReply))
+  })
+
+  it('carries tool results as completed activity if another model must take over', async () => {
+    const request = vi
+      .fn()
+      .mockResolvedValueOnce(fallbackReply)
+      .mockRejectedValueOnce(new ProviderError(503, 'fallback model unavailable'))
+      .mockResolvedValueOnce({
+        ...fallbackReply,
+        model: settings.geminiModel,
+        calls: [],
+        text: 'It is 9:41 AM.',
+      })
+    const router = new Router({ chat: request }, vi.fn())
+    const reply = await router.chat(settings, [], [], signal(), undefined, fallbackReply)
+    await router.chat(settings, toolHistory(reply), [], signal(), undefined, reply)
+    expect(request.mock.calls[2][1]).toBe(settings.geminiModel)
+    const history = request.mock.calls[2][2] as Message[]
+    expect(history.map((message) => message.role)).toEqual(['user', 'user'])
+    expect(history[1].content).toEqual(expect.stringContaining('"result":"9:41 AM"'))
+    expect(JSON.stringify(history)).not.toContain('opaque-test-metadata')
+  })
+
   it('tries the fallback model before the other provider and skips a provider on cooldown', async () => {
     const request = vi
       .fn()

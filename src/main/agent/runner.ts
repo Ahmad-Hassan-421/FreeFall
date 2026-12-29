@@ -2,7 +2,7 @@ import { nativeImage } from 'electron'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { Approval, Conversation, Provider, Status } from '../../shared/contracts'
-import type { Message, ToolSpec } from '../ai/client'
+import type { Message, ModelRoute, ToolSpec } from '../ai/client'
 import type { Router } from '../ai/router'
 import type { Storage } from '../storage'
 import { friendlyError, type RegisteredTool, type RequestApproval, type ToolOutput } from './safety'
@@ -41,8 +41,7 @@ export class Runner {
   private controller?: AbortController
   private pending?: { id: string; resolve: (decision: Decision) => void; createdAt: number }
   private active?: Conversation
-  private currentProvider?: Provider
-  private selectedModel?: string
+  private route?: ModelRoute
 
   constructor(
     private readonly storage: Storage,
@@ -96,7 +95,7 @@ export class Runner {
         label: approval.title,
         active: this.active,
         approval,
-        provider: this.currentProvider,
+        provider: this.route?.provider,
       })
     })
     signal.throwIfAborted()
@@ -104,7 +103,7 @@ export class Runner {
       status: 'working',
       label: 'Continuing…',
       active: this.active,
-      provider: this.currentProvider,
+      provider: this.route?.provider,
     })
     if (answer.decision === 'takeover') {
       await this.bringBrowserForward()
@@ -127,8 +126,8 @@ export class Runner {
     let action = this.storage.action(active.id, {
       tool: selected?.name ?? 'unknown_tool',
       summary: selected?.description ?? 'Unknown tool',
-      provider: this.currentProvider,
-      model: this.selectedModel,
+      provider: this.route?.provider,
+      model: this.route?.model,
     })
     active.actions.push(action)
     try {
@@ -145,7 +144,7 @@ export class Runner {
           },
           signal,
         )
-      this.update({ status: 'working', label: summary, active, provider: this.currentProvider })
+      this.update({ status: 'working', label: summary, active, provider: this.route?.provider })
       let output: ToolOutput
       if (goal.risk === 'deny') {
         output = { text: 'FreeFall blocked this action. Ask the user to take over if appropriate.' }
@@ -176,7 +175,7 @@ export class Runner {
         image,
       }
       active.actions[active.actions.length - 1] = action
-      this.update({ status: 'working', label: summary, active, provider: this.currentProvider })
+      this.update({ status: 'working', label: summary, active, provider: this.route?.provider })
       return { ...output, text }
     } catch (error) {
       const text = this.storage.clean(friendlyError(error))
@@ -194,8 +193,7 @@ export class Runner {
     const active = this.storage.start(text)
     this.controller = controller
     this.active = active
-    this.currentProvider = undefined
-    this.selectedModel = undefined
+    this.route = undefined
     let final = ''
     let status: Conversation['status'] = 'error'
     try {
@@ -213,7 +211,6 @@ export class Runner {
       ]
       let steps = 0
       let deadline = Date.now() + settings.maxMinutes * 60000
-      let previousModel: string | undefined
       const captures: number[] = []
       while (!signal.aborted) {
         if (steps >= settings.maxSteps || Date.now() >= deadline) {
@@ -233,7 +230,7 @@ export class Runner {
           steps = 0
           deadline = Date.now() + settings.maxMinutes * 60000
         }
-        this.update({ status: 'working', label: 'Thinking…', active, provider: this.currentProvider })
+        this.update({ status: 'working', label: 'Thinking…', active, provider: this.route?.provider })
         const reply = await this.router.chat(
           settings,
           compact(messages),
@@ -247,9 +244,9 @@ export class Runner {
               provider,
             })
           },
+          this.route,
         )
-        this.currentProvider = reply.provider
-        this.selectedModel = reply.model
+        this.route = { provider: reply.provider, model: reply.model }
         active.actions.push(
           this.storage.action(active.id, {
             tool: 'provider',
@@ -264,18 +261,6 @@ export class Runner {
           status = 'complete'
           break
         }
-        if (previousModel && previousModel !== reply.model) {
-          for (const message of messages) {
-            if (message.role === 'assistant' && message.tool_calls) {
-              message.tool_calls = message.tool_calls.map((call) =>
-                call.type === 'function'
-                  ? { id: call.id, type: call.type, function: call.function }
-                  : call,
-              )
-            }
-          }
-        }
-        previousModel = reply.model
         const calls = reply.calls.slice(0, 6)
         messages.push({
           role: 'assistant',
@@ -320,7 +305,7 @@ export class Runner {
         status: status === 'error' ? 'error' : 'ready',
         label: final,
         active,
-        provider: this.currentProvider,
+        provider: this.route?.provider,
       })
     }
   }

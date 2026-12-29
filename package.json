@@ -1,7 +1,7 @@
 {
   "name": "freefall",
   "productName": "FreeFall",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "A desktop assistant with a floating widget and local controls.",
   "author": "Ahmad Hassan",
   "private": true,

@@ -4,14 +4,15 @@ import type { Provider } from '../../shared/contracts'
 
 export type Message = ChatCompletionMessageParam
 export type ToolSpec = ChatCompletionTool
+export type ModelRoute = { provider: Provider; model: string }
 export type ToolCall = {
   id: string
   type: 'function'
   function: { name: string; arguments: string }
   extra_content?: unknown
-  originModel?: string
+  origin?: ModelRoute
 }
-export type Reply = { text: string; calls: ToolCall[]; provider: Provider; model: string }
+export type Reply = ModelRoute & { text: string; calls: ToolCall[] }
 
 const supportedGemini = new Set(['gemini-3.8-flash', 'gemini-3.5-flash-lite'])
 const urls = {
@@ -88,10 +89,7 @@ export class AIClient {
             call.function.name += part.function?.name ?? ''
             call.function.arguments += part.function?.arguments ?? ''
             const native = part as typeof part & { extra_content?: unknown }
-            if (native.extra_content) {
-              call.originModel = model
-              call.extra_content = native.extra_content
-            }
+            if (native.extra_content) call.extra_content = native.extra_content
             parts.set(part.index, call)
           }
         }

@@ -4,7 +4,7 @@ FreeFall is a local desktop assistant for Windows and macOS. Click the floating 
 
 ## Install on Windows
 
-1. Run `FreeFall Setup 0.1.0.exe` and finish the installer. This build is unsigned. Windows may ask you to review it before running it.
+1. Run `FreeFall Setup 0.1.1.exe` and finish the installer. This build is unsigned. Windows may ask you to review it before running it.
 2. Open **FreeFall** from the desktop shortcut or the Start menu. The round FreeFall logo sits at the edge of the desktop. Drag it to another edge if you prefer.
 3. In setup, choose **Import keys from my .env file** and select your existing `.env.txt` or `.env` in the project folder. You can also paste your Gemini and OpenRouter keys individually.
 4. Read the privacy notice and choose whether FreeFall starts at Windows sign-in. Launch at sign-in is enabled by default and can be changed under **Settings → Desktop widget**.
@@ -37,7 +37,7 @@ The default stop shortcut is **Ctrl/Cmd+Shift+Esc**. If the OS already owns it, 
 
 Use a Gemini key from a free-tier Google AI project and an OpenRouter key with free models. FreeFall requests OpenRouter providers with data collection denied. Gemini’s free tier can use prompts and screenshots to improve its models. FreeFall can see content in screenshots you share, so approve captures only when you’re comfortable sending the visible contents.
 
-FreeFall tries Gemini, its fallback model, and then eligible OpenRouter free models. You can reverse that order in Settings. Gemini resets daily quotas at midnight Pacific and OpenRouter resets daily quota at midnight UTC. Settings shows requests made by FreeFall and known cooldowns. Both providers can also throttle requests for a minute or return a capacity error.
+FreeFall tries Gemini, its fallback model, and then eligible OpenRouter free models. You can reverse that order in Settings. During a task, FreeFall continues with the model that last answered and switches again if that model becomes unavailable. Gemini resets daily quotas at midnight Pacific and OpenRouter resets daily quota at midnight UTC. Settings shows requests made by FreeFall and known cooldowns. Both providers can also throttle requests for a minute or return a capacity error.
 
 - **API key invalid.** Import or replace the key in Settings and choose **Test**. Check that the selected model is available to the key’s project.
 - **Rate limit or server error.** FreeFall attempts failover. If every model is unavailable, retry after the cooldown shown in Settings.

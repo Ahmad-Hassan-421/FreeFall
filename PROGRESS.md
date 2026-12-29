@@ -50,3 +50,9 @@
 - Voice processing is local. The user chose to install and test Chromium and Whisper themselves. Live browser operation, microphone transcription, native desktop actions, and a Windows sign-out/sign-in cycle remain manual checks.
 - The Windows installer is unsigned. macOS DMG configuration is present and requires a macOS build and permission check.
 - Phase 12 and automatic updates are out of this release.
+
+## 0.1.1 · Gemini tool session fix
+
+- Reproduced HTTP 400 when the Gemini primary timed out, Gemini Flash-Lite called the time tool, and the next request returned to the primary model.
+- Kept the last successful model for subsequent steps. If a model becomes unavailable mid-task, its tool results carry forward as completed activity.
+- Verified the live Gemini Flash-Lite tool call and final response after simulating a primary-model outage. All 29 unit checks and the Windows workflow test passed.
