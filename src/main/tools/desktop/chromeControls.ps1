@@ -61,16 +61,24 @@ for ($i = 0; $queue.Count -gt 0 -and $i -lt 320; $i++) {
   $data = $element.Current
   if ($data.ControlType -eq $types::Document) { continue }
   if ($env:FREEFALL_CHROME_SCAN -eq 'taskbar') {
-    if (Is-Control $data 'icon') {
+    if ($data.ControlType -eq $types::Button -and (
+      $data.AutomationId -match '^Appid:\s*Chrome$' -or $data.Name -match '^Google Chrome(?:$|\s*[-–])'
+    )) {
       $target = Get-Target $element
       if ($null -ne $target) { $result.icon = $target; break }
     }
   } else {
-    if (Is-Control $data 'newTab') {
+    if ($data.ControlType -eq $types::Button -and (
+      $data.ClassName -match '^(?:NewTabButton|NewTabButtonView)$' -or
+      $data.AutomationId -eq 'NewTabButton' -or $data.Name -eq 'New tab'
+    )) {
       $target = Get-Target $element
       if ($null -ne $target) { $result.newTab = $target }
     }
-    if (Is-Control $data 'address') {
+    if ($data.ControlType -eq $types::Edit -and (
+      $data.ClassName -eq 'OmniboxViewViews' -or $data.AutomationId -eq 'addressEditBox' -or
+      $data.Name -eq 'Address and search bar'
+    )) {
       $target = Get-Target $element
       if ($null -ne $target) {
         $result.address = $target

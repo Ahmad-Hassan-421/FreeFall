@@ -390,11 +390,11 @@ export class Desktop {
                   ? 'Clicked Chrome on the Windows taskbar.'
                   : 'Brought your Chrome window forward.',
               }
-            const newTab = await this.chromeTarget('newTab', chrome, windows, signal)
-            if (!newTab)
-              throw new Error(
-                'Chrome’s New tab button is unavailable. Leave full screen or open a normal Chrome window.',
-              )
+            const newTab = await this.chromeTarget('newTab', chrome, windows, signal).catch(
+              () => undefined,
+            )
+            signal.throwIfAborted()
+            if (!newTab) return undefined
             await click(newTab, chrome)
             await delay(150, undefined, { signal })
             const address = await this.chromeTarget('address', chrome, windows, signal)

@@ -38,7 +38,7 @@ The default stop shortcut is **Ctrl/Cmd+Shift+Esc**. If the OS already owns it, 
 
 On Windows, try **Open Chrome and, inside a new tab, open YouTube**. FreeFall highlights the cursor as it clicks the Chrome taskbar button when available, clicks **New tab** and the address bar, and types the address. When Chrome is already in front, it starts at **New tab**. If the taskbar button is unavailable, FreeFall brings the installed browser forward through Windows and uses its visible toolbar.
 
-**Open YouTube from my taskbar** uses the same local route. FreeFall verifies remembered Chrome control locations against Windows before clicking and updates them when the layout changes.
+**Open YouTube from my taskbar** uses the same local route. FreeFall verifies remembered Chrome control locations against Windows before clicking and updates them when the layout changes. If the toolbar cannot be located before opening a new tab, FreeFall hands the address to Chrome directly.
 
 Connect Chrome Link to select a particular signed-in window when several are open, or for actions inside a page.
 
