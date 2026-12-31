@@ -19,7 +19,7 @@ import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { z } from 'zod'
 import type { Storage } from '../../storage'
-import { defineTool, looksSensitive, untrusted, type Context } from '../../agent/safety'
+import { defineTool, looksSensitive, untrusted, type Context, type ToolOutput } from '../../agent/safety'
 import { sensitiveWebAction, verifyWebUrl } from '../browser/urlPolicy'
 import { browserExecutable, browserName } from './browserApps'
 import { focusExistingApp } from '../desktop/native'
@@ -384,7 +384,7 @@ async function installedApps(): Promise<Installed[]> {
 
 export function localTools(
   storage: Storage,
-  openChromeTab: (url: URL, signal: AbortSignal) => Promise<string | undefined>,
+  openChromeTab: (url: URL | undefined, ctx: Context) => Promise<ToolOutput | undefined>,
 ) {
   const files = new LocalFiles(storage)
   let apps: Awaited<ReturnType<typeof installedApps>> | undefined
@@ -413,8 +413,8 @@ export function localTools(
         const target = await verifyWebUrl(url)
         ctx.signal.throwIfAborted()
         if (browser !== 'default') {
-          const opened = await openChromeTab(target, ctx.signal)
-          if (opened) return { text: opened }
+          const opened = await openChromeTab(target, ctx)
+          if (opened) return opened
           if (browser === 'chrome') throw new Error('Google Chrome could not be located.')
         }
         await shell.openExternal(target.href)
@@ -457,6 +457,10 @@ export function localTools(
       run: async ({ name }, ctx) => {
         ctx.signal.throwIfAborted()
         if (/^(?:default|web)?\s*browser$/i.test(name)) return openDefaultBrowser()
+        if (browserName(name) === 'Google Chrome') {
+          const visible = await openChromeTab(undefined, ctx)
+          if (visible) return visible
+        }
         const displayName =
           browserName(name) ?? (/^(?:windows|system) settings$/i.test(name) ? 'Settings' : name)
         if (focusExistingApp(displayName))

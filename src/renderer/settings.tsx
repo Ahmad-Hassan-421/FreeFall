@@ -180,8 +180,8 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
           </p>
         )}
         <p className="small muted">
-          Use the mic in the command box to start and finish a recording. Voice uses your Gemini key and
-          an internet connection.
+          Start a voice session from the command box. FreeFall sends each command after a pause and keeps
+          listening until you end the session. Voice uses your Gemini key and internet connection.
         </p>
         <button onClick={() => void send({ type: 'open-microphone-settings' })}>
           {state.platform === 'win32' ? 'Windows microphone settings' : 'Microphone permissions'}
@@ -195,8 +195,8 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
             : 'Chrome tab control is disconnected.'}
         </p>
         <p>
-          Connect your signed-in Chrome window so FreeFall can open new tabs there and work in the tab
-          you choose.
+          On Windows, FreeFall uses the visible Chrome toolbar. Connect Chrome Link for actions inside
+          the page and to select your preferred window when several are open.
         </p>
         <ol>
           <li>Open Chrome extensions, turn on Developer mode, then choose Load unpacked.</li>

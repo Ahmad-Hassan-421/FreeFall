@@ -1,5 +1,12 @@
 import { z } from 'zod'
-import { defineTool, looksSensitive, untrusted, type ActionRisk, type Context } from '../../agent/safety'
+import {
+  defineTool,
+  looksSensitive,
+  untrusted,
+  type ActionRisk,
+  type Context,
+  type ToolOutput,
+} from '../../agent/safety'
 import { launchChrome } from '../local/browserApps'
 import { ChromeBridge } from './bridge'
 import { sensitiveWebAction, verifyWebUrl } from './urlPolicy'
@@ -35,7 +42,10 @@ function displayUrl(url: URL) {
 export class AgentBrowser {
   private page?: { url: string; marker: string }
 
-  constructor(private readonly bridge: ChromeBridge) {}
+  constructor(
+    private readonly bridge: ChromeBridge,
+    private readonly openVisibly?: (url: URL, ctx: Context) => Promise<ToolOutput | undefined>,
+  ) {}
 
   private async tab(signal: AbortSignal) {
     const tab = tabSchema.parse(await this.bridge.request({ action: 'tab' }, signal))
@@ -61,6 +71,8 @@ export class AgentBrowser {
     const target = await verifyWebUrl(input)
     this.page = undefined
     ctx.signal.throwIfAborted()
+    const visible = await this.openVisibly?.(target, ctx)
+    if (visible) return visible
     if (this.bridge.state === 'connected') {
       const tab = await this.tab(ctx.signal).catch(() => undefined)
       if (tab?.origin === target.origin) {

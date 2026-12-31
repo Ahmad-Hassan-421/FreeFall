@@ -44,16 +44,17 @@ export function directCommand(text: string): DirectCommand | undefined {
     .replace(/(?:,? please| on my laptop| for me)$/i, '')
     .trim()
   const chromeAndSite =
-    /^(?:(?:regular|main|signed-in) )?(?:google )?chrome(?:,? (?:and(?: then)?|then)) (?:open |go to |visit )(.+)$/i.exec(
+    /^(?:(?:regular|main|signed-in) )?(?:google )?chrome,? (?:and(?: then)?|then)(?:,? (?:in|inside) (?:a |the )?new tab,?)? (?:open |go to |visit )(.+)$/i.exec(
       fullTarget,
     )
   if (chromeAndSite) {
-    const next = directCommand('Open ' + chromeAndSite[1] + ' in Chrome')
+    const site = chromeAndSite[1].replace(/\s+(?:in|inside) (?:a |the )?new tab[.!?]*$/i, '')
+    const next = directCommand('Open ' + site + ' in Chrome')
     if (next?.name === 'open_url')
       return { name: next.name, input: { ...next.input, browser: 'chrome' } }
   }
   const browserSuffix =
-    / in (?:my |the )?(?:(?:main|regular|signed-in) )?(google chrome|chrome|default browser)\.?$/i.exec(
+    / in (?:a new |my |the )?(?:(?:main|regular|signed-in) )?(google chrome|chrome|default browser)(?: tab)?\.?$/i.exec(
       fullTarget,
     )
   const target = browserSuffix ? fullTarget.slice(0, browserSuffix.index) : fullTarget
@@ -78,6 +79,7 @@ export function directCommand(text: string): DirectCommand | undefined {
   if (Object.hasOwn(sites, key)) return { name: 'open_url', input: { url: sites[key], ...option } }
   if (/^https?:\/\/[^\s]+$/i.test(address))
     return { name: 'open_url', input: { url: address, ...option } }
-  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i.test(address))
-    return { name: 'open_url', input: { url: 'https://' + address, ...option } }
+  const domain = address.replace(/\.$/, '')
+  if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d{1,5})?(?:[/?#][^\s]*)?$/i.test(domain))
+    return { name: 'open_url', input: { url: 'https://' + domain, ...option } }
 }

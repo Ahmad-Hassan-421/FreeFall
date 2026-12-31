@@ -194,8 +194,15 @@ export class Windows {
     if (!this.widget || !this.command) return
     const widget = this.widget.getBounds()
     const { workArea: area } = screen.getDisplayMatching(widget)
-    const width = Math.min(490, area.width - 2 * edge)
-    const height = state.approval ? 330 : state.status === 'working' || state.active ? 280 : 214
+    const voice = !state.approval && state.voicePhase !== 'idle'
+    const width = Math.min(voice ? 254 : 490, area.width - 2 * edge)
+    const height = voice
+      ? 212
+      : state.approval
+        ? 330
+        : state.status === 'working' || state.active
+          ? 280
+          : 214
     let x = widget.x + widget.width + 8
     if (x + width > area.x + area.width - edge) x = widget.x - width - 8
     const y = widget.y + widget.height - height

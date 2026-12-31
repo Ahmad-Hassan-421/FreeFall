@@ -83,8 +83,7 @@ export class Voice {
           .join('')
           .trim()
       : undefined
-    if (!text || /^\[(?:silence|no speech)\][.!]?$/i.test(text))
-      throw new Error('No clear speech detected. Try the microphone again.')
+    if (!text || /^\[(?:silence|no speech)\][.!]?$/i.test(text)) return undefined
     return text.slice(0, 12000)
   }
 

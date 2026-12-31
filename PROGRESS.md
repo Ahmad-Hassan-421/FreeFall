@@ -78,3 +78,9 @@
 - Fixed native keyboard calls that passed an invalid modifier. Voice uses the command-box microphone and now gives device-specific recording errors and a shortcut to Windows microphone settings.
 - Connected Chrome windows receive new tabs by window ID. Simple “open Chrome and open YouTube” commands use the local route. FreeFall brings matching running Windows apps to the foreground before opening another instance.
 - The desktop pointer has a visible ring. Space or manual mouse movement releases the pointer, pauses the task, and invalidates the screen coordinates before continuing.
+
+## 1.1.0 · Live voice sessions and visible Chrome navigation
+
+- Added a compact FreeFall voice panel and local pause detection. A session can execute several spoken commands without reopening the microphone.
+- On Windows, public Chrome navigation uses real pointer clicks on the browser toolbar and checks the focused address bar before submitting the typed address.
+- Verified two utterances in one Electron microphone session and real pointer clicks and typing in a disposable Chrome window.

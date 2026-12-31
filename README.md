@@ -22,21 +22,23 @@ See [the Skydive feature comparison](SKYDIVE_FEATURES.md) for available equivale
 
 ## Widget controls
 
-| Action                        | How                                                                                                                                   |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-| Open or close the command box | Click the widget or press **Ctrl+Shift+Space** on Windows or **Cmd+Shift+Space** on macOS                                             |
-| Turn FreeFall off             | Use the command box power button or choose **Turn off FreeFall** in the widget menu. This exits FreeFall and disconnects Chrome.      |
-| Stop or redirect a task       | Click **Stop**, press **Esc** twice, or enter new instructions and select **Redirect task**.                                          |
-| Take the desktop cursor       | Press **Space** or move your mouse while the orange ring is visible. Select **Continue** when you’re ready to hand it back.           |
-| Speak a command               | Click the microphone, speak, then click it again. In **Settings → Voice**, turn off automatic sending to review the transcript first. |
-| Send a typed command          | Press **Enter** in the command box                                                                                                    |
-| Permit a risky action         | Check the action and target, then choose **Approve**, **Deny**, or **Take over**                                                      |
+| Action                        | How                                                                                                                              |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Open or close the command box | Click the widget or press **Ctrl+Shift+Space** on Windows or **Cmd+Shift+Space** on macOS                                        |
+| Turn FreeFall off             | Use the command box power button or choose **Turn off FreeFall** in the widget menu. This exits FreeFall and disconnects Chrome. |
+| Stop or redirect a task       | Click **Stop**, press **Esc** twice, or enter new instructions and select **Redirect task**.                                     |
+| Take the desktop cursor       | Press **Space** or move your mouse while the orange ring is visible. Select **Continue** when you’re ready to hand it back.      |
+| Speak a command               | Click the microphone once. Pause after each command and keep speaking when ready. Choose **End voice session** to stop.          |
+| Send a typed command          | Press **Enter** in the command box                                                                                               |
+| Permit a risky action         | Check the action and target, then choose **Approve**, **Deny**, or **Take over**                                                 |
 
 The default stop shortcut is **Ctrl/Cmd+Shift+Esc**. If the OS already owns it, FreeFall tries **Ctrl/Cmd+Alt+Esc**. **Esc twice** works during an active task if the OS lets FreeFall register it.
 
 ## Connect your Chrome tab
 
-Commands such as **Open Chrome and open YouTube** send Chrome a single request. Connect a tab in the signed-in Chrome window you want to use. FreeFall Chrome Link then opens new tabs in that exact window and can read or click inside the tab you explicitly connect.
+On Windows, try **Open Chrome and, inside a new tab, open YouTube**. FreeFall highlights the cursor as it clicks the Chrome taskbar button when available, clicks **New tab** and the address bar, and types the address. When Chrome is already in front, it starts at **New tab**. If the taskbar button is unavailable, FreeFall brings the installed browser forward through Windows and uses its visible toolbar.
+
+Connect Chrome Link to select a particular signed-in window when several are open, or for actions inside a page.
 
 1. In **Settings → Chrome**, choose **Open Chrome extensions** and **Extension folder**.
 2. Turn on **Developer mode** on Chrome’s Extensions page. Choose **Load unpacked** and select the folder opened by FreeFall.
@@ -50,7 +52,7 @@ The extension can read visible text and use controls on the connected tab. Sign-
 ## Voice, approvals, and desktop access
 
 - **Approvals.** Choose **Approve everything**, **Approve all basic commands**, or **Ask every time** under **Settings → Approvals**. The default is **Approve all basic commands**. Sensitive actions, including sending, deleting, and uncertain clicks, still require review in every mode.
-- **Voice.** The first use asks for permission to send a recorded command or reply text to Gemini. Recording is limited to 25 seconds, and the microphone releases when you finish or cancel. In **Settings → Voice**, enable **Speak completed replies** and preview Sulafat, Aoede, or Kore. Use **Windows microphone settings** if Windows blocks recording. Voice requires an internet connection and uses your Gemini project’s quota.
+- **Voice.** The first use asks for permission to send audio and spoken reply text to Gemini. The compact voice panel detects pauses locally and sends one utterance at a time. The microphone releases when you end the session, close the command box, or leave the session idle for five minutes. Say **Stop listening** to end the session by voice. In **Settings → Voice**, turn off automatic sending to review commands first, or enable spoken replies and choose a voice. Voice requires an internet connection and uses your Gemini project’s quota.
 - **Files.** Add folders such as Downloads in **Settings → Privacy and limits**. The default scratch folder is `Documents/FreeFall/workspace`. FreeFall asks before overwriting, moving, or trashing files.
 - **Desktop.** FreeFall brings matching open Windows app windows forward before trying a launcher. An orange ring follows the real cursor during approved actions in supported apps, including Calculator, Settings, Notepad, Paint, and Office. Press **Space** or move your mouse to interrupt the action. **Continue** lets FreeFall reassess the screen from your new state. Enter credentials and payment details yourself through **Take over**.
 - **macOS.** Build the DMG on a Mac, then drag FreeFall into Applications. Allow **Screen Recording** and **Accessibility** under **System Settings → Privacy & Security** and reopen FreeFall. The macOS package is unsigned. Windows desktop input cannot control apps running as Administrator.

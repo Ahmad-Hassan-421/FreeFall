@@ -65,18 +65,20 @@ export function StatusBubble({ state, send }: Shared) {
 export function Command({ state, send, error }: Shared) {
   const [text, setText] = useState('')
   const [playbackError, setPlaybackError] = useState('')
+  const [playing, setPlaying] = useState(false)
+  const [heard, setHeard] = useState('')
   const input = useRef<HTMLInputElement>(null)
-  const busy = state.status === 'working'
+  const busy = state.active?.status === 'running'
   const phase = state.voicePhase
-  const voice = useVoiceInput(phase, (value, sent) => {
+  const voice = useVoiceInput(phase, Boolean(state.approval) || playing, (value, sent) => {
+    setHeard(value)
     setText(sent ? '' : value)
-    if (!sent) input.current?.focus()
   })
   const player = useSpeechAudio()
   const reply =
     state.settings.spokenReplies && state.active?.status === 'complete' ? state.active.id : undefined
   useEffect(() => {
-    if (!reply || phase !== 'idle') return
+    if (!reply || phase === 'transcribing' || voice.speaking || voice.opening || state.approval) return
     let current = true
     setPlaybackError('')
     void api
@@ -89,16 +91,23 @@ export function Command({ state, send, error }: Shared) {
         }
         if (!result.audio) return
         player.current = new Audio(result.audio)
+        player.current.onended = () => setPlaying(false)
+        player.current.onerror = () => setPlaying(false)
+        setPlaying(true)
         await player.current.play()
       })
       .catch(() => {
-        if (current) setPlaybackError('FreeFall could not play the reply.')
+        if (current) {
+          setPlaying(false)
+          setPlaybackError('FreeFall could not play the reply.')
+        }
       })
     return () => {
       current = false
       player.current?.pause()
+      setPlaying(false)
     }
-  }, [reply, phase, player])
+  }, [reply, phase, player, voice.speaking, voice.opening, state.approval])
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (!text.trim()) return
@@ -106,14 +115,60 @@ export function Command({ state, send, error }: Shared) {
   }
   useEffect(() => {
     if (!state.approval) input.current?.focus()
-  }, [state.approval])
-  const voiceLabel = phase === 'recording' ? 'Finish recording' : 'Record voice command'
-  const voiceStatus =
-    phase === 'recording'
-      ? 'Listening. Press the mic again to finish.'
-      : phase === 'transcribing'
-        ? 'Transcribing your command…'
-        : ''
+  }, [state.approval, phase])
+  if ((phase !== 'idle' || voice.opening) && !state.approval) {
+    const caption = voice.opening
+      ? 'Starting microphone…'
+      : playing
+        ? 'Replying…'
+        : voice.speaking
+          ? 'Hearing you…'
+          : phase === 'transcribing'
+            ? 'Transcribing…'
+            : 'Listening'
+    const detail =
+      voice.notice ||
+      playbackError ||
+      (busy ? state.label : state.active?.text === heard ? (state.active?.answer ?? heard) : heard)
+    return (
+      <main
+        className="voice-panel"
+        aria-label="FreeFall voice session"
+        onKeyDown={(event) => {
+          if (event.key === 'Escape') voice.cancel()
+        }}
+      >
+        <div className={'voice-orb' + (voice.speaking ? ' voice-orb-speaking' : '')}>
+          <img src={logo} alt="" />
+          <span className="voice-mic">
+            <span className="mic-shape" />
+          </span>
+        </div>
+        <h1 role="status">{caption}</h1>
+        {detail && (
+          <p className="voice-transcript" title={detail}>
+            {detail}
+          </p>
+        )}
+        <div className="voice-actions">
+          {text && !state.settings.voiceAutoSend && (
+            <button
+              onClick={() => {
+                void send({ type: busy ? 'redirect-task' : 'start', text }).then((ok) => {
+                  if (ok) setText('')
+                })
+              }}
+            >
+              Run command
+            </button>
+          )}
+          <button autoFocus onClick={voice.cancel}>
+            End voice session
+          </button>
+        </div>
+      </main>
+    )
+  }
   return (
     <main
       className="command"
@@ -189,12 +244,13 @@ export function Command({ state, send, error }: Shared) {
             {state.settings.voiceEnabled && (
               <button
                 type="button"
-                className={'icon-button mic' + (phase === 'recording' ? ' mic-active' : '')}
-                aria-label={voiceLabel}
-                aria-pressed={phase === 'recording'}
-                disabled={phase === 'transcribing' || voice.opening}
-                title={voiceLabel}
-                onClick={() => void voice.toggle()}
+                className="icon-button mic"
+                aria-label="Start voice session"
+                title="Start voice session"
+                onClick={() => {
+                  setHeard('')
+                  void voice.start()
+                }}
               >
                 <span className="mic-shape" />
               </button>
@@ -235,9 +291,9 @@ export function Command({ state, send, error }: Shared) {
           )}
         </>
       )}
-      {(error || voice.notice || voiceStatus || playbackError) && (
+      {(error || voice.notice || playbackError) && (
         <p className={error ? 'inline-error' : 'muted small'} role={error ? 'alert' : 'status'}>
-          {error || voiceStatus || voice.notice || playbackError}
+          {error || voice.notice || playbackError}
         </p>
       )}
       <footer className="command-footer">

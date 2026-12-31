@@ -17,6 +17,8 @@ const point = z.object({ x: axis, y: axis }).strict()
 import { openNativeInput, spacePressed, tapKey } from './native'
 import { CursorHalo } from './cursorHalo'
 import { PointerHandoff, PointerMotion } from './pointer'
+import { browserExecutable, launchChrome } from '../local/browserApps'
+import { chromeControls, chromeWindows } from './windowsChrome'
 type Nut = ReturnType<typeof openNativeInput>
 type Button = 'left' | 'right'
 
@@ -204,35 +206,15 @@ export class Desktop {
     ctx: Context,
     act: (nut: Nut, move: (point: Point) => Promise<void>, check: () => void) => Promise<void>,
   ) {
-    try {
-      return await this.perform(ctx, async (nut, _title, foreground, window) => {
+    return this.withHandoff(ctx, () =>
+      this.perform(ctx, async (nut, _title, foreground, window) => {
         const screenMatches = () => {
           foreground()
           if (this.displayIdentity() !== this.display || this.observedWindow !== window)
             throw new Error('Capture a fresh screenshot of the active app before using the pointer.')
         }
         screenMatches()
-        const handoff = new AbortController()
-        const signal = AbortSignal.any([ctx.signal, handoff.signal])
-        const takeOver = () => {
-          handoff.abort(new PointerHandoff('You pressed Space.'))
-          this.release()
-          this.halo.hide()
-        }
-        const readSpace = spacePressed()
-        const motion = new PointerMotion(
-          nut,
-          () => {
-            screenMatches()
-            if (readSpace?.()) takeOver()
-            signal.throwIfAborted()
-          },
-          (position) => this.halo.move(position),
-          signal,
-        )
-        const space = globalShortcut.register('Space', takeOver)
-        try {
-          await this.halo.show(motion.position, space || Boolean(readSpace))
+        await this.pointerLease(ctx, nut, screenMatches, async (motion) => {
           const move = async (point: Point) => {
             const dip = pixels(point, screen.getPrimaryDisplay().bounds)
             const target = process.platform === 'win32' ? screen.dipToScreenPoint(dip) : dip
@@ -241,12 +223,161 @@ export class Desktop {
             await motion.move(target, this.timing().travel)
           }
           await act(nut, move, () => motion.check())
-        } finally {
-          if (space) globalShortcut.unregister('Space')
-          this.release()
-          this.halo.hide()
+        })
+      }),
+    )
+  }
+
+  private async pointerLease<T>(
+    ctx: Context,
+    nut: Nut,
+    guard: () => void,
+    action: (motion: PointerMotion, signal: AbortSignal, show: () => Promise<void>) => Promise<T>,
+  ) {
+    const handoff = new AbortController()
+    const signal = AbortSignal.any([ctx.signal, handoff.signal])
+    const takeOver = () => {
+      handoff.abort(new PointerHandoff('You pressed Space.'))
+      this.release()
+      this.halo.hide()
+    }
+    const readSpace = spacePressed()
+    const motion = new PointerMotion(
+      nut,
+      () => {
+        guard()
+        if (readSpace?.()) takeOver()
+        signal.throwIfAborted()
+      },
+      (position) => this.halo.move(position),
+      signal,
+    )
+    const space = globalShortcut.register('Space', takeOver)
+    const show = () => this.halo.show(motion.position, space || Boolean(readSpace))
+    const release = () => this.release()
+    signal.addEventListener('abort', release, { once: true })
+    try {
+      await show()
+      return await action(motion, signal, show)
+    } catch (error) {
+      signal.throwIfAborted()
+      throw error
+    } finally {
+      signal.removeEventListener('abort', release)
+      if (space) globalShortcut.unregister('Space')
+      this.release()
+      this.halo.hide()
+    }
+  }
+
+  async openChrome(url: URL | undefined, ctx: Context, selectLinked: () => Promise<void>) {
+    if (process.platform !== 'win32') return undefined
+    const executable = browserExecutable('Google Chrome')
+    if (!executable) return undefined
+    const nut = this.input()
+    const windows = chromeWindows(executable)
+    return this.withHandoff(ctx, () =>
+      this.hideForCapture(async () => {
+        await delay(this.timing().focus, undefined, { signal: ctx.signal })
+        if (nut.getWindows().filter(windows.isChrome).length > 1) {
+          await selectLinked()
+          ctx.signal.throwIfAborted()
         }
-      })
+        let chrome = windows.foreground()
+        let pinned = false
+        let selected = windows.isChrome(chrome)
+        const waitForChrome = async (signal: AbortSignal) => {
+          for (let attempt = 0; attempt < 22; attempt++) {
+            signal.throwIfAborted()
+            const front = windows.foreground()
+            if (windows.isChrome(front)) return front
+            await delay(100, undefined, { signal })
+          }
+          return 0
+        }
+        return this.pointerLease(
+          ctx,
+          nut,
+          () => {
+            if (selected && windows.foreground() !== chrome)
+              throw new PointerHandoff('The active window changed.')
+          },
+          async (motion, signal, show) => {
+            const click = async (target: Point, owner: number) => {
+              await show()
+              await motion.move(target, Math.max(250, this.timing().travel))
+              motion.check()
+              this.halo.hide()
+              if (windows.at(target) !== owner)
+                throw new Error(
+                  'Another window covered the Chrome control. Bring Chrome forward and try again.',
+                )
+              nut.mouseClick('left')
+            }
+            if (!selected) {
+              const taskbar = windows.taskbar()
+              const layout = taskbar
+                ? await chromeControls(taskbar, 'taskbar', signal).catch(() => undefined)
+                : undefined
+              signal.throwIfAborted()
+              if (layout?.icon) {
+                await click(layout.icon, taskbar)
+                chrome = await waitForChrome(signal)
+                pinned = Boolean(chrome)
+              }
+              if (!chrome || !windows.isChrome(chrome)) {
+                const existing = nut.getWindows().filter(windows.isChrome)
+                if (existing.length > 1)
+                  throw new Error('Select the signed-in Chrome window you want to use, then try again.')
+                if (existing.length === 1) nut.focusWindow(existing[0])
+                else await launchChrome()
+                chrome = await waitForChrome(signal)
+              }
+              if (!chrome) throw new Error('Bring your Chrome window to the foreground and try again.')
+              selected = true
+            }
+            if (!url)
+              return {
+                text: pinned
+                  ? 'Clicked Chrome on the Windows taskbar.'
+                  : 'Brought your Chrome window forward.',
+              }
+            const { newTab } = await chromeControls(chrome, 'browser', signal)
+            if (!newTab)
+              throw new Error(
+                'Chrome’s New tab button is unavailable. Leave full screen or open a normal Chrome window.',
+              )
+            await click(newTab, chrome)
+            await delay(150, undefined, { signal })
+            const { address } = await chromeControls(chrome, 'browser', signal)
+            if (!address) throw new Error('Chrome’s address bar is unavailable in this window.')
+            await click(address, chrome)
+            const focused = await chromeControls(chrome, 'browser', signal)
+            motion.check()
+            if (!focused.address?.focused) throw new Error('Chrome’s address bar did not receive focus.')
+            tapKey(nut, 'a', 'control')
+            for (const chunk of url.href.match(/.{1,8}/g) ?? []) {
+              motion.check()
+              nut.typeString(chunk)
+              await delay(25, undefined, { signal })
+            }
+            const typed = await chromeControls(chrome, 'browser', signal, url.href)
+            motion.check()
+            if (!typed.address?.focused || !typed.addressMatches)
+              throw new Error('Chrome’s address bar changed before the address could be submitted.')
+            tapKey(nut, 'enter')
+            return {
+              text: 'Clicked New tab and the address bar, then entered ' + url.origin + ' in Chrome.',
+            }
+          },
+        )
+      }),
+    )
+  }
+
+  private async withHandoff<T>(ctx: Context, run: () => Promise<T>) {
+    try {
+      return await run()
     } catch (error) {
       if (!(error instanceof PointerHandoff)) throw error
       this.display = undefined

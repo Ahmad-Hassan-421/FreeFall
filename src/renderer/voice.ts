@@ -1,139 +1,166 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Snapshot } from '../shared/contracts'
 import { api } from './common'
+import { UtteranceDetector, voiceSampleRate } from './utterance'
+import workletUrl from './voiceCapture.js?url&no-inline'
 
 function microphoneError(error: unknown) {
   switch (error instanceof DOMException ? error.name : '') {
     case 'NotAllowedError':
     case 'SecurityError':
-      return 'Microphone access is blocked. Open Settings → Voice to check your system permissions.'
+      return 'Microphone access is blocked. Check Settings → Voice.'
     case 'NotFoundError':
-      return 'FreeFall could not find an active microphone. Connect or enable one in your system settings.'
+      return 'FreeFall could not find an active microphone.'
     case 'NotReadableError':
       return 'The microphone is busy or disconnected. Check the device and try again.'
     default:
-      return 'FreeFall could not start recording. Check the microphone under Settings → Voice.'
+      return 'FreeFall could not start listening. Check your microphone and try again.'
   }
 }
 
+type Capture = { context: AudioContext; stream?: MediaStream; node?: AudioWorkletNode }
+
 export function useVoiceInput(
   phase: Snapshot['voicePhase'],
+  paused: boolean,
   transcript: (text: string, sent: boolean) => void,
 ) {
-  const recording = useRef<MediaRecorder | undefined>(undefined)
-  const inFlight = useRef(false)
-  const generation = useRef(0)
-  const timer = useRef<number | undefined>(undefined)
+  const capture = useRef<Capture | undefined>(undefined)
+  const pause = useRef(paused)
+  const onTranscript = useRef(transcript)
   const [notice, setNotice] = useState('')
   const [opening, setOpening] = useState(false)
+  const [speaking, setSpeaking] = useState(false)
+  pause.current = paused
+  onTranscript.current = transcript
 
   function release() {
-    clearTimeout(timer.current)
-    const recorder = recording.current
-    recording.current = undefined
-    if (recorder) {
-      recorder.onstop = null
-      if (recorder.state !== 'inactive') recorder.stop()
-      recorder.stream.getTracks().forEach((track) => track.stop())
+    const current = capture.current
+    capture.current = undefined
+    if (!current) return
+    if (current.node) {
+      current.node.port.onmessage = null
+      current.node.port.close()
+      current.node.disconnect()
     }
+    current.stream?.getTracks().forEach((track) => track.stop())
+    if (current.context.state !== 'closed') void current.context.close().catch(() => undefined)
   }
 
   useEffect(() => {
-    if (phase === 'idle') release()
-  }, [phase])
-  useEffect(
-    () => () => {
-      generation.current++
+    if (phase === 'idle' && !opening) {
       release()
-    },
-    [],
-  )
-
-  async function toggle() {
-    if (recording.current?.state === 'recording') {
-      clearTimeout(timer.current)
-      recording.current.stop()
-      recording.current.stream.getTracks().forEach((track) => track.stop())
-      return
+      setSpeaking(false)
     }
-    if (phase !== 'idle' || inFlight.current) return
-    const run = ++generation.current
-    inFlight.current = true
+  }, [phase, opening])
+  useEffect(() => release, [])
+
+  async function start() {
+    if (capture.current || phase !== 'idle') return
     setOpening(true)
     setNotice('')
-    let stream: MediaStream | undefined
+    const current = { context: new AudioContext({ sampleRate: voiceSampleRate }) } as Capture
+    capture.current = current
+    let failure: unknown
     try {
       const result = await api.request({ type: 'start-voice' })
       if (!result.ok) {
         setNotice(result.error)
+        release()
         return
       }
-      stream = await navigator.mediaDevices.getUserMedia({
-        audio: { channelCount: 1, echoCancellation: true },
+      if (capture.current !== current) return
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          channelCount: 1,
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
         video: false,
       })
-      if (generation.current !== run || document.hidden) {
+      if (capture.current !== current) {
         stream.getTracks().forEach((track) => track.stop())
-        void api.request({ type: 'cancel-voice' })
         return
       }
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-        ? 'audio/webm;codecs=opus'
-        : 'audio/webm'
-      const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
-      const chunks: Blob[] = []
-      recording.current = recorder
-      recorder.ondataavailable = ({ data }) => {
-        if (data.size) chunks.push(data)
+      current.stream = stream
+      const context = current.context
+      await context.audioWorklet.addModule(workletUrl)
+      if (capture.current !== current) return
+      const detector = new UtteranceDetector()
+      const node = new AudioWorkletNode(context, 'freefall-voice')
+      current.node = node
+      let sending = false
+      let queued: ArrayBuffer | undefined
+      let wasSpeaking = false
+      const send = async (audio: ArrayBuffer) => {
+        if (sending) {
+          queued = audio
+          return
+        }
+        sending = true
+        try {
+          const result = await api.request({ type: 'finish-voice', audio })
+          if (capture.current !== current) return
+          if (result.ok && result.text) onTranscript.current(result.text, Boolean(result.submitted))
+          setNotice(result.ok ? (result.notice ?? '') : result.error)
+        } catch {
+          if (capture.current === current)
+            setNotice('Could not transcribe that command. Try speaking again.')
+        } finally {
+          sending = false
+          const next = queued
+          queued = undefined
+          if (next && capture.current === current && !pause.current) void send(next)
+        }
       }
-      recorder.onerror = () => {
+      node.port.onmessage = ({ data }: MessageEvent<Float32Array>) => {
+        if (capture.current !== current) return
+        if (pause.current) {
+          detector.reset()
+          queued = undefined
+          if (wasSpeaking) setSpeaking(false)
+          wasSpeaking = false
+          return
+        }
+        const next = detector.push(data)
+        if (next.speaking !== wasSpeaking) {
+          wasSpeaking = next.speaking
+          setSpeaking(wasSpeaking)
+          if (wasSpeaking) setNotice('')
+        }
+        if (next.audio) void send(next.audio)
+      }
+      for (const track of stream.getAudioTracks()) {
+        track.onended = () => {
+          if (capture.current !== current) return
+          setNotice('The microphone disconnected. Reconnect it to start another session.')
+          release()
+          void api.request({ type: 'cancel-voice' })
+        }
+      }
+      context.createMediaStreamSource(stream).connect(node).connect(context.destination)
+      await context.resume()
+    } catch (error) {
+      failure = error
+    } finally {
+      if (failure !== undefined && capture.current === current) {
         release()
-        setNotice('The microphone stopped unexpectedly. Try again.')
+        setNotice(microphoneError(failure))
         void api.request({ type: 'cancel-voice' })
       }
-      recorder.onstop = async () => {
-        release()
-        const audio = await new Blob(chunks, { type: 'audio/webm' }).arrayBuffer()
-        if (generation.current !== run || document.hidden) {
-          void api.request({ type: 'cancel-voice' })
-          return
-        }
-        if (audio.byteLength < 200) {
-          setNotice('Hold the recording open while you speak, then press the microphone again.')
-          void api.request({ type: 'cancel-voice' })
-          return
-        }
-        try {
-          const response = await api.request({ type: 'finish-voice', audio })
-          if (generation.current !== run || document.hidden) return
-          if (response.ok && response.text) transcript(response.text, Boolean(response.submitted))
-          setNotice(response.ok ? (response.notice ?? '') : response.error)
-        } catch {
-          setNotice('FreeFall could not transcribe the recording.')
-        }
-      }
-      recorder.start()
-      timer.current = window.setTimeout(() => {
-        if (recorder.state === 'recording') recorder.stop()
-        recorder.stream.getTracks().forEach((track) => track.stop())
-      }, 25000)
-    } catch (error) {
-      stream?.getTracks().forEach((track) => track.stop())
-      release()
-      setNotice(microphoneError(error))
-      void api.request({ type: 'cancel-voice' })
-    } finally {
-      inFlight.current = false
       setOpening(false)
     }
   }
+
   function cancel() {
-    generation.current++
     release()
+    setSpeaking(false)
     setNotice('')
     void api.request({ type: 'cancel-voice' })
   }
-  return { toggle, cancel, notice, opening }
+
+  return { start, cancel, notice, opening, speaking }
 }
 
 export function useSpeechAudio() {

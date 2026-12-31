@@ -69,15 +69,19 @@ export function browserExecutable(name: BrowserName) {
   return ['/usr/bin', '/usr/local/bin'].map((root) => join(root, names[name])).find(existsSync)
 }
 
-export async function launchChrome(url: string) {
+export async function launchChrome(url?: string) {
   const executable = browserExecutable('Google Chrome')
   if (!executable) return false
   const mac = process.platform === 'darwin'
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(mac ? '/usr/bin/open' : executable, mac ? ['-a', 'Google Chrome', url] : [url], {
-      detached: true,
-      stdio: 'ignore',
-    })
+    const child = spawn(
+      mac ? '/usr/bin/open' : executable,
+      [...(mac ? ['-a', 'Google Chrome'] : []), ...(url ? [url] : [])],
+      {
+        detached: true,
+        stdio: 'ignore',
+      },
+    )
     child.once('error', reject)
     child.once('spawn', () => {
       child.unref()

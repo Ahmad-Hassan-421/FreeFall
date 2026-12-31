@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { _electron as electron } from 'playwright'
-import { mkdir, mkdtemp } from 'node:fs/promises'
+import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import type { API } from '../src/shared/contracts'
 
@@ -8,8 +8,28 @@ test('Windows widget onboarding, command execution, provider fallback and histor
   const base = resolve('runtime', 'e2e')
   await mkdir(base, { recursive: true })
   const profile = await mkdtemp(join(base, 'profile-'))
+  const sample = join(profile, 'voice.wav')
+  const wav = Buffer.alloc(44 + 16000 * 2 * 7)
+  wav.write('RIFF', 0)
+  wav.writeUInt32LE(wav.length - 8, 4)
+  wav.write('WAVEfmt ', 8)
+  wav.writeUInt32LE(16, 16)
+  wav.writeUInt16LE(1, 20)
+  wav.writeUInt16LE(1, 22)
+  wav.writeUInt32LE(16000, 24)
+  wav.writeUInt32LE(32000, 28)
+  wav.writeUInt16LE(2, 32)
+  wav.writeUInt16LE(16, 34)
+  wav.write('data', 36)
+  wav.writeUInt32LE(wav.length - 44, 40)
+  for (let index = 0; index < 16000 * 7; index++) {
+    const seconds = index / 16000
+    if ((seconds > 0.9 && seconds < 1.6) || (seconds > 3.5 && seconds < 4.2))
+      wav.writeInt16LE(Math.round(Math.sin(seconds * 630 * Math.PI) * 10500), 44 + index * 2)
+  }
+  await writeFile(sample, wav)
   const app = await electron.launch({
-    args: ['.', '--use-fake-device-for-media-stream'],
+    args: ['.', '--use-fake-device-for-media-stream', '--use-file-for-fake-audio-capture=' + sample],
     env: { ...process.env, FREEFALL_TEST_USER_DATA: profile },
     timeout: 30000,
   })
@@ -49,7 +69,7 @@ test('Windows widget onboarding, command execution, provider fallback and histor
         )
         if (url.endsWith('gemini-3.5-flash-lite:generateContent')) {
           const audio = body.contents?.[0]?.parts?.[0]?.inlineData
-          if (audio?.mimeType !== 'audio/webm' || !audio.data || audio.data.length < 200)
+          if (audio?.mimeType !== 'audio/wav' || !audio.data?.startsWith('UklGR'))
             return Response.json({ error: { message: 'Missing recording' } }, { status: 400 })
           return Response.json({ candidates: [{ content: { parts: [{ text: 'What time is it?' }] } }] })
         }
@@ -125,14 +145,42 @@ test('Windows widget onboarding, command execution, provider fallback and histor
     await command.getByRole('button', { name: 'Approve', exact: true }).click()
     await expect(command.getByRole('status')).not.toBeEmpty()
     await onboarding!.getByRole('combobox', { name: 'When to ask' }).selectOption('basic')
-    const autoSend = onboarding!.getByRole('switch', { name: 'Run transcribed commands automatically' })
-    await autoSend.press('Space')
-    await expect(autoSend).not.toBeChecked()
-    await command.getByRole('button', { name: 'Record voice command' }).click()
-    await expect(command.getByRole('button', { name: 'Finish recording' })).toBeEnabled()
-    await command.waitForTimeout(750)
-    await command.getByRole('button', { name: 'Finish recording' }).click()
-    await expect(command.getByRole('textbox', { name: 'Task' })).toHaveValue('What time is it?')
+    const active = async () =>
+      await command.evaluate(() => (window as Window & { api: API }).api.request({ type: 'snapshot' }))
+    const taskId = async () => {
+      const current = await active()
+      return current.ok && current.snapshot?.active?.status === 'complete'
+        ? current.snapshot.active.id
+        : undefined
+    }
+    const previousTask = await taskId()
+    await command.getByRole('button', { name: 'Start voice session' }).click()
+    const liveVoice = command.getByRole('main', { name: 'FreeFall voice session' })
+    await expect(liveVoice).toBeVisible()
+    await expect
+      .poll(
+        async () => {
+          const id = await taskId()
+          return Boolean(id && id !== previousTask)
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true)
+    const firstSpoken = await taskId()
+    expect(firstSpoken).toBeTruthy()
+    await expect
+      .poll(
+        async () => {
+          const id = await taskId()
+          return Boolean(id && id !== firstSpoken)
+        },
+        { timeout: 10000 },
+      )
+      .toBe(true)
+    const second = await active()
+    expect(second.ok && second.snapshot?.active?.text).toBe('What time is it?')
+    await liveVoice.getByRole('button', { name: 'End voice session' }).click()
+    await expect(command.getByRole('textbox', { name: 'Task' })).toBeVisible()
     await expect(onboarding!.getByRole('combobox', { name: 'Reply voice' })).toHaveValue('Sulafat')
     await expect(onboarding!.getByRole('button', { name: 'Copy link code' })).toBeVisible()
     const path = resolve('test-results', 'freefall-settings.png')

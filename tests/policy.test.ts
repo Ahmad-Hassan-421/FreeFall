@@ -70,6 +70,14 @@ describe('IPC and action policy', () => {
       name: 'open_url',
       input: { url: 'https://www.youtube.com/', browser: 'chrome' },
     })
+    expect(directCommand('Open Chrome and inside a new tab, open YouTube.')).toEqual({
+      name: 'open_url',
+      input: { url: 'https://www.youtube.com/', browser: 'chrome' },
+    })
+    expect(directCommand('Open Chrome and inside a new tab, open example.com.')).toEqual({
+      name: 'open_url',
+      input: { url: 'https://example.com', browser: 'chrome' },
+    })
     expect(directCommand('Open Chrome and send a message')).toBeUndefined()
   })
   it('accepts the normal widget request and rejects unexpected properties and oversized payloads', () => {

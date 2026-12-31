@@ -30,7 +30,7 @@ import { Voice } from './ai/voice'
 import { quotaDay, Router } from './ai/router'
 import { Runner } from './agent/runner'
 import { directCommand } from './agent/direct'
-import { friendlyError } from './agent/safety'
+import { friendlyError, type Context } from './agent/safety'
 import { systemPrompt } from './agent/systemPrompt'
 import { Storage } from './storage'
 import { AgentBrowser } from './tools/browser'
@@ -61,7 +61,6 @@ async function launch() {
     () => storage.chromeCode(),
     () => publish(),
   )
-  const browser = new AgentBrowser(bridge)
   const annotations = new Annotations()
   const updates = new Updates(() => publish())
   let closing = false
@@ -83,6 +82,7 @@ async function launch() {
   let mic:
     { owner: Electron.WebContents; expires: NodeJS.Timeout; controller: AbortController } | undefined
   let voicePhase: Snapshot['voicePhase'] = 'idle'
+  let voiceRequest = 0
   let speaking: AbortController | undefined
   let spokenId: string | undefined
   let linkOnClipboard: string | undefined
@@ -117,11 +117,19 @@ async function launch() {
     (run) => areas.hideForCapture(run, annotations.window),
     () => storage.settings,
   )
+  const openChromeVisibly = (url: URL | undefined, ctx: Context) =>
+    desktop.openChrome(url, ctx, () => browser.bringForward())
+  const browser: AgentBrowser = new AgentBrowser(bridge, openChromeVisibly)
   const runner = new Runner(
     storage,
     router,
     [
-      ...localTools(storage, (url, signal) => browser.openTab(url, signal)),
+      ...localTools(storage, async (url, ctx) => {
+        const visible = await openChromeVisibly(url, ctx)
+        if (visible || !url) return visible
+        const text = await browser.openTab(url, ctx.signal)
+        return text ? { text } : undefined
+      }),
       ...browser.tools(),
       ...desktop.tools(),
       ...annotations.tools(),
@@ -375,9 +383,11 @@ async function launch() {
   }
 
   function cancelVoice() {
+    voiceRequest++
     if (mic) {
       clearTimeout(mic.expires)
-      mic.controller.abort(new Error('Voice command canceled.'))
+      mic.controller.abort(new Error('Voice session ended.'))
+      if (!mic.owner.isDestroyed()) mic.owner.setBackgroundThrottling(true)
       mic = undefined
       voicePhase = 'idle'
       publish()
@@ -492,9 +502,10 @@ async function launch() {
             updates.install()
           }
           break
-        case 'start-voice':
+        case 'start-voice': {
           if (!areas.isCommand(event.sender) || !storage.settings.voiceEnabled || mic)
             throw new Error('Open the command box and enable microphone commands in Settings.')
+          const requestId = ++voiceRequest
           if (!(await authorizeVoice(owner))) return { ok: false, error: 'Voice setup canceled.' }
           if (
             (process.platform === 'win32' || process.platform === 'darwin') &&
@@ -504,32 +515,46 @@ async function launch() {
               'Microphone access is blocked. Open Settings → Voice and allow microphone access in your system settings.',
             )
           }
-          if (closing || !owner?.isVisible() || mic)
+          if (closing || !owner?.isVisible() || mic || requestId !== voiceRequest)
             return { ok: false, error: 'Voice command canceled.' }
           speaking?.abort()
           mic = {
             owner: event.sender,
             controller: new AbortController(),
-            expires: setTimeout(cancelVoice, 31000),
+            expires: setTimeout(cancelVoice, 300000),
           }
+          mic.owner.setBackgroundThrottling(false)
           voicePhase = 'recording'
           break
+        }
         case 'cancel-voice':
           if (areas.isCommand(event.sender)) cancelVoice()
           break
         case 'finish-voice': {
           const current = mic
           if (!current || current.owner !== event.sender || voicePhase !== 'recording')
-            throw new Error('Start a new recording from the command box.')
-          clearTimeout(current.expires)
+            throw new Error('Start a new voice session from the command box.')
+          if (approval) return { ok: true }
+          current.expires.refresh()
           voicePhase = 'transcribing'
           publish()
           try {
-            const text = await voice.transcribe(request.audio, current.controller.signal)
+            const text = await voice.transcribe(request.audio, current.controller.signal, 'audio/wav')
             current.controller.signal.throwIfAborted()
+            if (!text) return { ok: true }
+            if (/^(?:stop listening|end (?:the )?voice session)[.!?]*$/i.test(text)) {
+              cancelVoice()
+              return { ok: true }
+            }
             if (storage.settings.voiceAutoSend) {
-              mic = undefined
-              voicePhase = 'idle'
+              if (approval)
+                return { ok: true, text, notice: 'Finish the approval before issuing another command.' }
+              if (/^(?:stop|stop (?:the )?(?:current )?task)[.!?]*$/i.test(text)) {
+                pendingText = undefined
+                runner.stop()
+                desktop.release()
+                return { ok: true, text, submitted: true }
+              }
               try {
                 start(text, Boolean(task))
                 return { ok: true, text, submitted: true }
@@ -540,8 +565,7 @@ async function launch() {
             return { ok: true, text }
           } finally {
             if (mic === current) {
-              mic = undefined
-              voicePhase = 'idle'
+              voicePhase = 'recording'
             }
             publish()
           }
@@ -555,7 +579,8 @@ async function launch() {
             closing ||
             !areas.isCommand(event.sender) ||
             !owner?.isVisible() ||
-            mic ||
+            voicePhase === 'transcribing' ||
+            approval ||
             !storage.settings.spokenReplies ||
             !storage.get('cloudVoiceConsent', false) ||
             active?.id !== request.id ||
@@ -617,8 +642,8 @@ async function launch() {
         }
         case 'settings':
           if (request.settings.spokenReplies && !(await authorizeVoice(owner))) return { ok: true }
-          if (request.settings.voiceEnabled === false || request.settings.spokenReplies === false)
-            cancelVoice()
+          if (request.settings.voiceEnabled === false) cancelVoice()
+          else if (request.settings.spokenReplies === false) speaking?.abort()
           storage.updateSettings(request.settings)
           if (request.settings.launchAtLogin !== undefined && storage.get('onboarded', false))
             loginSetting()
