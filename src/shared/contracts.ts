@@ -58,6 +58,7 @@ export const requestSchema = z.discriminatedUnion('type', [
         'clear-history',
         'open-logs',
         'open-permissions',
+        'open-microphone-settings',
         'main-close',
         'start-voice',
         'cancel-voice',

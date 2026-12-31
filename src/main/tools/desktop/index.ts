@@ -1,4 +1,11 @@
-import { desktopCapturer, nativeImage, screen, systemPreferences, type NativeImage } from 'electron'
+import {
+  desktopCapturer,
+  globalShortcut,
+  nativeImage,
+  screen,
+  systemPreferences,
+  type NativeImage,
+} from 'electron'
 import { setTimeout as delay } from 'node:timers/promises'
 import { z } from 'zod'
 import { defineTool, looksSensitive, type Context } from '../../agent/safety'
@@ -7,7 +14,9 @@ import { contains, pixels, type Point } from './coordinates'
 
 const axis = z.number().int().min(0).max(1000)
 const point = z.object({ x: axis, y: axis }).strict()
-import { openNativeInput } from './native'
+import { openNativeInput, spacePressed, tapKey } from './native'
+import { CursorHalo } from './cursorHalo'
+import { PointerHandoff, PointerMotion } from './pointer'
 type Nut = ReturnType<typeof openNativeInput>
 type Button = 'left' | 'right'
 
@@ -20,19 +29,20 @@ export const permissions = () => ({
 export class Desktop {
   private button?: Button
   private display?: string
+  private observedWindow?: number
   private nut?: Nut
+  private readonly halo = new CursorHalo()
 
   constructor(
     private readonly hideForCapture: <T>(run: () => Promise<T>) => Promise<T>,
-    private readonly showBorder: (show: boolean) => void,
     private readonly settings: () => Pick<Settings, 'screenshotSize' | 'askScreenshot' | 'actionSpeed'>,
   ) {}
 
   private timing() {
     return {
-      deliberate: { focus: 280, event: 45 },
-      balanced: { focus: 120, event: 12 },
-      fast: { focus: 65, event: 5 },
+      deliberate: { focus: 280, event: 45, travel: 420 },
+      balanced: { focus: 120, event: 12, travel: 280 },
+      fast: { focus: 65, event: 5, travel: 170 },
     }[this.settings().actionSpeed]
   }
 
@@ -48,6 +58,22 @@ export class Desktop {
       const button = this.button
       this.button = undefined
       nut.mouseToggle('up', button)
+    }
+  }
+
+  clearPointer() {
+    this.release()
+    this.halo.close()
+    this.display = undefined
+    this.observedWindow = undefined
+  }
+
+  private activeWindow() {
+    if (!permissions().input) return undefined
+    try {
+      return this.input().getActiveWindow()
+    } catch {
+      return undefined
     }
   }
 
@@ -76,6 +102,7 @@ export class Desktop {
     const height = Math.round(display.size.height * factor)
     const image = await this.hideForCapture(async () => {
       await delay(130, undefined, { signal: ctx.signal })
+      const foreground = this.activeWindow()
       const sources = await desktopCapturer.getSources({
         types: ['screen'],
         thumbnailSize: { width, height },
@@ -86,6 +113,7 @@ export class Desktop {
         (sources.length === 1 ? sources[0] : undefined)
       if (!source || source.thumbnail.isEmpty())
         throw new Error('Could not capture the primary display.')
+      this.observedWindow = this.activeWindow() === foreground ? foreground : undefined
       return source.thumbnail
     })
     const original = image.getSize()
@@ -132,12 +160,7 @@ export class Desktop {
 
   private async perform(
     ctx: Context,
-    action: (
-      nut: Nut,
-      cursor: (point: Point) => void,
-      title: string,
-      foreground: () => void,
-    ) => Promise<unknown>,
+    action: (nut: Nut, title: string, foreground: () => void, window: number) => Promise<unknown>,
   ) {
     if (!permissions().input) throw new Error('Allow Accessibility for FreeFall in System Settings.')
     ctx.signal.throwIfAborted()
@@ -161,38 +184,90 @@ export class Desktop {
         if (nut.getActiveWindow() !== window)
           throw new Error('The active app changed. Try the desktop action again.')
       }
-      const cursor = (point: Point) => {
-        foreground()
-        if (this.displayIdentity() !== this.display)
-          throw new Error('Capture a fresh screenshot before using desktop coordinates.')
-        const { width, height } = nut.getScreenSize()
-        const position = pixels(point, { x: 0, y: 0, width, height })
-        const bounds = nut.getWindowRect(window)
-        if (!contains(bounds, position)) throw new Error('That location is outside the active app.')
-        ctx.signal.throwIfAborted()
-        nut.moveMouse(position.x, position.y)
-      }
       ctx.signal.throwIfAborted()
-      this.showBorder(true)
       const abort = () => {
         void this.release()
       }
       ctx.signal.addEventListener('abort', abort, { once: true })
       try {
-        await action(nut, cursor, title, foreground)
+        await action(nut, title, foreground, window)
         ctx.signal.throwIfAborted()
       } finally {
         ctx.signal.removeEventListener('abort', abort)
         this.release()
-        this.showBorder(false)
       }
       return { text: 'Desktop action completed. Verify the new screen state.' }
     })
   }
 
+  private async withPointer(
+    ctx: Context,
+    act: (nut: Nut, move: (point: Point) => Promise<void>, check: () => void) => Promise<void>,
+  ) {
+    try {
+      return await this.perform(ctx, async (nut, _title, foreground, window) => {
+        const screenMatches = () => {
+          foreground()
+          if (this.displayIdentity() !== this.display || this.observedWindow !== window)
+            throw new Error('Capture a fresh screenshot of the active app before using the pointer.')
+        }
+        screenMatches()
+        const handoff = new AbortController()
+        const signal = AbortSignal.any([ctx.signal, handoff.signal])
+        const takeOver = () => {
+          handoff.abort(new PointerHandoff('You pressed Space.'))
+          this.release()
+          this.halo.hide()
+        }
+        const readSpace = spacePressed()
+        const motion = new PointerMotion(
+          nut,
+          () => {
+            screenMatches()
+            if (readSpace?.()) takeOver()
+            signal.throwIfAborted()
+          },
+          (position) => this.halo.move(position),
+          signal,
+        )
+        const space = globalShortcut.register('Space', takeOver)
+        try {
+          await this.halo.show(motion.position, space || Boolean(readSpace))
+          const move = async (point: Point) => {
+            const dip = pixels(point, screen.getPrimaryDisplay().bounds)
+            const target = process.platform === 'win32' ? screen.dipToScreenPoint(dip) : dip
+            if (!contains(nut.getWindowRect(window), target))
+              throw new Error('That location is outside the active app.')
+            await motion.move(target, this.timing().travel)
+          }
+          await act(nut, move, () => motion.check())
+        } finally {
+          if (space) globalShortcut.unregister('Space')
+          this.release()
+          this.halo.hide()
+        }
+      })
+    } catch (error) {
+      if (!(error instanceof PointerHandoff)) throw error
+      this.display = undefined
+      this.observedWindow = undefined
+      await ctx.approve({
+        kind: 'takeover',
+        title: 'You have the cursor',
+        detail:
+          error.message +
+          ' Use your mouse, then select Continue to let FreeFall inspect the new screen.',
+      })
+      return {
+        text: 'The user took over the pointer. Capture a fresh screenshot before planning any new input. The interrupted action was canceled.',
+        failed: true,
+      }
+    }
+  }
+
   private typeKey(nut: Nut, key: string, signal: AbortSignal, modifier?: string) {
     signal.throwIfAborted()
-    nut.keyTap(key, modifier)
+    tapKey(nut, key, modifier)
   }
 
   tools() {
@@ -227,9 +302,9 @@ export class Desktop {
         risk: 'confirm',
         summary: ({ x, y }) => 'Click ' + x + ', ' + y + ' in the active app',
         run: (input, ctx) =>
-          this.perform(ctx, async (nut, cursor) => {
-            cursor(input)
-            ctx.signal.throwIfAborted()
+          this.withPointer(ctx, async (nut, move, check) => {
+            await move(input)
+            check()
             nut.mouseClick(input.button ?? 'left', Boolean(input.double))
           }),
       }),
@@ -239,7 +314,7 @@ export class Desktop {
         schema: point,
         risk: 'allow',
         summary: ({ x, y }) => 'Move pointer to ' + x + ', ' + y,
-        run: (input, ctx) => this.perform(ctx, async (_nut, cursor) => cursor(input)),
+        run: (input, ctx) => this.withPointer(ctx, async (_nut, move) => move(input)),
       }),
       defineTool({
         name: 'mouse_drag',
@@ -248,22 +323,12 @@ export class Desktop {
         risk: 'confirm',
         summary: ({ from, to }) => 'Drag ' + from.x + ', ' + from.y + ' → ' + to.x + ', ' + to.y,
         run: ({ from, to }, ctx) =>
-          this.perform(ctx, async (nut, cursor) => {
-            cursor(from)
-            ctx.signal.throwIfAborted()
+          this.withPointer(ctx, async (nut, move, check) => {
+            await move(from)
+            check()
             this.button = 'left'
             nut.mouseToggle('down', this.button)
-            for (let index = 1; index <= 8; index++) {
-              cursor({
-                x: from.x + ((to.x - from.x) * index) / 8,
-                y: from.y + ((to.y - from.y) * index) / 8,
-              })
-              const expected = nut.getMousePos()
-              await delay(this.timing().event, undefined, { signal: ctx.signal })
-              const actual = nut.getMousePos()
-              if (Math.hypot(expected.x - actual.x, expected.y - actual.y) > 6)
-                throw new Error('You moved the pointer. FreeFall stopped the drag.')
-            }
+            await move(to)
           }),
       }),
       defineTool({
@@ -273,9 +338,9 @@ export class Desktop {
         risk: 'allow',
         summary: () => 'Scrolling the active app',
         run: (input, ctx) =>
-          this.perform(ctx, async (nut, cursor) => {
-            cursor(input)
-            ctx.signal.throwIfAborted()
+          this.withPointer(ctx, async (nut, move, check) => {
+            await move(input)
+            check()
             nut.scrollMouse(0, -input.amount)
           }),
       }),
@@ -318,7 +383,7 @@ export class Desktop {
         risk: 'confirm',
         summary: ({ text }) => 'Type ' + text + ' into Calculator',
         run: ({ text }, ctx) =>
-          this.perform(ctx, async (nut, _cursor, title) => {
+          this.perform(ctx, async (nut, title, foreground) => {
             if (!/^calc(?:ulator)?\b/i.test(title)) throw new Error('Calculator must be the active app.')
             const specials: Record<string, string> = {
               '+': 'add',
@@ -329,6 +394,7 @@ export class Desktop {
               '=': 'enter',
             }
             for (const character of text.replaceAll(' ', '')) {
+              foreground()
               if (character === '(' || character === ')')
                 this.typeKey(nut, character === '(' ? '9' : '0', ctx.signal, 'shift')
               else this.typeKey(nut, specials[character] ?? character, ctx.signal)
@@ -344,7 +410,7 @@ export class Desktop {
         risk: ({ text }) => (looksSensitive(text) ? 'deny' : 'confirm'),
         summary: ({ text }) => 'Type in the focused document: ' + text.slice(0, 100),
         run: ({ text }, ctx) =>
-          this.perform(ctx, async (nut, _cursor, title, foreground) => {
+          this.perform(ctx, async (nut, title, foreground) => {
             if (!/^(?:notepad|textedit)\b|[-–—] (?:notepad|textedit)$/i.test(title))
               throw new Error('Focus a Notepad or TextEdit document first.')
             for (const chunk of text.match(/.{1,24}|\n/gs) ?? []) {

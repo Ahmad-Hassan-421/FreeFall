@@ -72,3 +72,9 @@
 - Added three approval presets with confirmation for sensitive actions. Denying a risky action stops the current task.
 - Added microphone recordings to the command box and Gemini spoken replies with three voice choices. Verified Gemini speech synthesis and transcription with a synthetic command.
 - Playwright is now a development dependency. FreeFall no longer starts an isolated browser process for web tasks.
+
+## 1.0.0 · Desktop pointer and window reuse
+
+- Fixed native keyboard calls that passed an invalid modifier. Voice uses the command-box microphone and now gives device-specific recording errors and a shortcut to Windows microphone settings.
+- Connected Chrome windows receive new tabs by window ID. Simple “open Chrome and open YouTube” commands use the local route. FreeFall brings matching running Windows apps to the foreground before opening another instance.
+- The desktop pointer has a visible ring. Space or manual mouse movement releases the pointer, pauses the task, and invalidates the screen coordinates before continuing.

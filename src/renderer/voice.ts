@@ -2,6 +2,20 @@ import { useEffect, useRef, useState } from 'react'
 import type { Snapshot } from '../shared/contracts'
 import { api } from './common'
 
+function microphoneError(error: unknown) {
+  switch (error instanceof DOMException ? error.name : '') {
+    case 'NotAllowedError':
+    case 'SecurityError':
+      return 'Microphone access is blocked. Open Settings → Voice to check your system permissions.'
+    case 'NotFoundError':
+      return 'FreeFall could not find an active microphone. Connect or enable one in your system settings.'
+    case 'NotReadableError':
+      return 'The microphone is busy or disconnected. Check the device and try again.'
+    default:
+      return 'FreeFall could not start recording. Check the microphone under Settings → Voice.'
+  }
+}
+
 export function useVoiceInput(
   phase: Snapshot['voicePhase'],
   transcript: (text: string, sent: boolean) => void,
@@ -63,10 +77,10 @@ export function useVoiceInput(
         void api.request({ type: 'cancel-voice' })
         return
       }
-      const recorder = new MediaRecorder(stream, {
-        mimeType: 'audio/webm;codecs=opus',
-        audioBitsPerSecond: 32000,
-      })
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : 'audio/webm'
+      const recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 32000 })
       const chunks: Blob[] = []
       recording.current = recorder
       recorder.ondataavailable = ({ data }) => {
@@ -103,12 +117,10 @@ export function useVoiceInput(
         if (recorder.state === 'recording') recorder.stop()
         recorder.stream.getTracks().forEach((track) => track.stop())
       }, 25000)
-    } catch {
+    } catch (error) {
       stream?.getTracks().forEach((track) => track.stop())
       release()
-      setNotice(
-        'FreeFall could not open the microphone. Check microphone access in your system settings.',
-      )
+      setNotice(microphoneError(error))
       void api.request({ type: 'cancel-voice' })
     } finally {
       inFlight.current = false

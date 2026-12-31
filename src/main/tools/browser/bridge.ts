@@ -3,7 +3,13 @@ import { createServer, type Server } from 'node:http'
 import { WebSocket, WebSocketServer } from 'ws'
 import { z } from 'zod'
 
-const hello = z.object({ type: z.literal('hello'), code: z.string().min(1).max(64) }).strict()
+const hello = z
+  .object({
+    type: z.literal('hello'),
+    code: z.string().min(1).max(64),
+    openTab: z.literal(true).optional(),
+  })
+  .strict()
 const reply = z.discriminatedUnion('ok', [
   z.object({ id: z.uuid(), ok: z.literal(true), value: z.unknown() }).strict(),
   z.object({ id: z.uuid(), ok: z.literal(false), error: z.string().max(300) }).strict(),
@@ -11,6 +17,7 @@ const reply = z.discriminatedUnion('ok', [
 
 export type BrowserRequest =
   | { action: 'tab' | 'focus' }
+  | { action: 'open-tab'; target: string }
   | { action: 'navigate'; url: string; target: string }
   | { action: 'back'; url: string }
   | { action: 'read'; url: string; offset: number }
@@ -31,6 +38,7 @@ export class ChromeBridge {
   private listener?: WebSocketServer
   private starting?: Promise<void>
   private closed = false
+  private openTab = false
   private readonly pending = new Map<string, (result: unknown, error?: Error) => void>()
 
   constructor(
@@ -50,6 +58,10 @@ export class ChromeBridge {
   get address() {
     const address = this.server?.address()
     return typeof address === 'object' ? address?.port : undefined
+  }
+
+  get canOpenTab() {
+    return this.state === 'connected' && this.openTab
   }
 
   async start() {
@@ -129,6 +141,7 @@ export class ChromeBridge {
         clearTimeout(timer)
         this.disconnect()
         this.socket = peer
+        this.openTab = requested.success && requested.data.openTab === true
         allowed = true
         peer.send(JSON.stringify({ type: 'connected' }))
         this.changed()

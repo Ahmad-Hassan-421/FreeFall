@@ -21,7 +21,8 @@ import { z } from 'zod'
 import type { Storage } from '../../storage'
 import { defineTool, looksSensitive, untrusted, type Context } from '../../agent/safety'
 import { sensitiveWebAction, verifyWebUrl } from '../browser/urlPolicy'
-import { browserExecutable, browserName, launchChrome } from './browserApps'
+import { browserExecutable, browserName } from './browserApps'
+import { focusExistingApp } from '../desktop/native'
 
 const run = promisify(execFile)
 const empty = z.object({}).strict()
@@ -381,7 +382,10 @@ async function installedApps(): Promise<Installed[]> {
   return []
 }
 
-export function localTools(storage: Storage) {
+export function localTools(
+  storage: Storage,
+  openChromeTab: (url: URL, signal: AbortSignal) => Promise<string | undefined>,
+) {
   const files = new LocalFiles(storage)
   let apps: Awaited<ReturnType<typeof installedApps>> | undefined
   const appList = async () => (apps ??= await installedApps())
@@ -408,8 +412,10 @@ export function localTools(storage: Storage) {
       run: async ({ url, browser }, ctx) => {
         const target = await verifyWebUrl(url)
         ctx.signal.throwIfAborted()
-        if (browser !== 'default' && (await launchChrome(target.href))) {
-          return { text: 'Opened ' + target.origin + ' in your regular Chrome.' }
+        if (browser !== 'default') {
+          const opened = await openChromeTab(target, ctx.signal)
+          if (opened) return { text: opened }
+          if (browser === 'chrome') throw new Error('Google Chrome could not be located.')
         }
         await shell.openExternal(target.href)
         return { text: 'Opened ' + target.origin + ' in your default browser.' }
@@ -451,6 +457,10 @@ export function localTools(storage: Storage) {
       run: async ({ name }, ctx) => {
         ctx.signal.throwIfAborted()
         if (/^(?:default|web)?\s*browser$/i.test(name)) return openDefaultBrowser()
+        const displayName =
+          browserName(name) ?? (/^(?:windows|system) settings$/i.test(name) ? 'Settings' : name)
+        if (focusExistingApp(displayName))
+          return { text: 'Switched to your open ' + displayName + ' window.' }
         const known = await openKnownApp(name)
         if (known) return known
         const candidates = await appList()
@@ -460,6 +470,8 @@ export function localTools(storage: Storage) {
           candidates.find((item) => item.name.toLowerCase().startsWith(query))
         if (!match) throw new Error('That app was not found. Try list_apps.')
         ctx.signal.throwIfAborted()
+        if (match.name.toLowerCase() !== displayName.toLowerCase() && focusExistingApp(match.name))
+          return { text: 'Switched to your open ' + match.name + ' window.' }
         if (match.appId) {
           const explorer = join(process.env.WINDIR ?? 'C:\\Windows', 'explorer.exe')
           const child = run(explorer, ['shell:AppsFolder\\' + match.appId], {

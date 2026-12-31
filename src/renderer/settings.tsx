@@ -183,6 +183,9 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
           Use the mic in the command box to start and finish a recording. Voice uses your Gemini key and
           an internet connection.
         </p>
+        <button onClick={() => void send({ type: 'open-microphone-settings' })}>
+          {state.platform === 'win32' ? 'Windows microphone settings' : 'Microphone permissions'}
+        </button>
       </section>
       <section className="surface">
         <h2>Chrome</h2>
@@ -192,8 +195,8 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
             : 'Chrome tab control is disconnected.'}
         </p>
         <p>
-          FreeFall opens websites in your regular Chrome profile. To have it read or click inside a tab,
-          set up the FreeFall Chrome Link extension once.
+          Connect your signed-in Chrome window so FreeFall can open new tabs there and work in the tab
+          you choose.
         </p>
         <ol>
           <li>Open Chrome extensions, turn on Developer mode, then choose Load unpacked.</li>
@@ -203,6 +206,10 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
             and select Connect this tab.
           </li>
         </ol>
+        <p className="small muted">
+          Already installed the extension? Reload FreeFall Chrome Link on the Chrome extensions page,
+          then reconnect your tab.
+        </p>
         <div className="actions">
           <button onClick={() => void send({ type: 'chrome-extension-page' })}>
             Open Chrome extensions
@@ -331,6 +338,9 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
           </span>
           <span>
             Stop immediately <kbd>{state.killShortcut}</kbd> or Esc twice
+          </span>
+          <span>
+            Take the desktop pointer <kbd>Space</kbd> while the orange ring is visible
           </span>
         </div>
       </section>

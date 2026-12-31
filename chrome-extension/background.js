@@ -199,15 +199,30 @@ async function run(message, connection) {
   const pinned = tabId
   try {
     const tab = await chrome.tabs.get(pinned)
-    if (!tab.active || tab.incognito || !tab.url || !/^https?:\/\//i.test(tab.url))
-      throw new Error('Activate the connected public Chrome tab and reopen the extension.')
     if (connection !== socket || cancelled.delete(message.id)) return
     let value
-    if (message.data.action === 'tab') value = { url: tab.url }
-    else if (message.data.action === 'focus') {
+    if (message.data.action === 'open-tab') {
+      const target = new URL(message.data.target)
+      if (
+        tab.incognito ||
+        !['http:', 'https:'].includes(target.protocol) ||
+        target.username ||
+        target.password
+      )
+        throw new Error('Open a public site in a regular Chrome window.')
+      await chrome.tabs.create({ windowId: tab.windowId, url: target.href, active: true })
+      await chrome.windows.update(tab.windowId, { focused: true }).catch(() => undefined)
+      value = true
+    } else if (message.data.action === 'tab') {
+      if (!tab.active || tab.incognito || !tab.url || !/^https?:\/\//i.test(tab.url))
+        throw new Error('Choose Connect this tab from the tab you want FreeFall to read or edit.')
+      value = { url: tab.url }
+    } else if (message.data.action === 'focus') {
       await chrome.windows.update(tab.windowId, { focused: true })
       value = true
     } else {
+      if (!tab.active || tab.incognito || !tab.url || !/^https?:\/\//i.test(tab.url))
+        throw new Error('Choose Connect this tab from the tab you want FreeFall to read or edit.')
       if (tab.url !== message.data.url) throw new Error('The tab URL changed. Read the new page.')
       const results = await chrome.scripting.executeScript({
         target: { tabId: pinned },
@@ -235,7 +250,7 @@ function connect(code, selectedTab) {
   tabId = selectedTab
   const connection = new WebSocket(endpoint)
   socket = connection
-  connection.onopen = () => connection.send(JSON.stringify({ type: 'hello', code }))
+  connection.onopen = () => connection.send(JSON.stringify({ type: 'hello', code, openTab: true }))
   connection.onclose = (event) => {
     if (socket === connection) disconnect(event.reason || 'Open FreeFall and connect again.')
   }

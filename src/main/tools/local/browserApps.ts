@@ -74,11 +74,10 @@ export async function launchChrome(url: string) {
   if (!executable) return false
   const mac = process.platform === 'darwin'
   await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      mac ? '/usr/bin/open' : executable,
-      mac ? ['-a', 'Google Chrome', url] : ['--new-tab', url],
-      { detached: true, stdio: 'ignore' },
-    )
+    const child = spawn(mac ? '/usr/bin/open' : executable, mac ? ['-a', 'Google Chrome', url] : [url], {
+      detached: true,
+      stdio: 'ignore',
+    })
     child.once('error', reject)
     child.once('spawn', () => {
       child.unref()

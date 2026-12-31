@@ -9,6 +9,7 @@ import {
   screen,
   session,
   shell,
+  systemPreferences,
 } from 'electron'
 import { open, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, join, parse } from 'node:path'
@@ -114,13 +115,17 @@ async function launch() {
   })
   const desktop = new Desktop(
     (run) => areas.hideForCapture(run, annotations.window),
-    (show) => areas.border(show),
     () => storage.settings,
   )
   const runner = new Runner(
     storage,
     router,
-    [...localTools(storage), ...browser.tools(), ...desktop.tools(), ...annotations.tools()],
+    [
+      ...localTools(storage, (url, signal) => browser.openTab(url, signal)),
+      ...browser.tools(),
+      ...desktop.tools(),
+      ...annotations.tools(),
+    ],
     () => {
       const { width, height } = screen.getPrimaryDisplay().size
       return systemPrompt(platform() + ' ' + release(), width + '×' + height, storage.settings.memory)
@@ -131,7 +136,10 @@ async function launch() {
       active = update.active
       provider = update.provider
       approval = update.approval
-      if (active && active.status !== 'running') history = undefined
+      if (active && active.status !== 'running') {
+        history = undefined
+        desktop.clearPointer()
+      }
       if (approval && !closing) areas.approval()
       publish()
     },
@@ -488,6 +496,14 @@ async function launch() {
           if (!areas.isCommand(event.sender) || !storage.settings.voiceEnabled || mic)
             throw new Error('Open the command box and enable microphone commands in Settings.')
           if (!(await authorizeVoice(owner))) return { ok: false, error: 'Voice setup canceled.' }
+          if (
+            (process.platform === 'win32' || process.platform === 'darwin') &&
+            ['denied', 'restricted'].includes(systemPreferences.getMediaAccessStatus('microphone'))
+          ) {
+            throw new Error(
+              'Microphone access is blocked. Open Settings → Voice and allow microphone access in your system settings.',
+            )
+          }
           if (closing || !owner?.isVisible() || mic)
             return { ok: false, error: 'Voice command canceled.' }
           speaking?.abort()
@@ -675,6 +691,13 @@ async function launch() {
               'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
             )
           break
+        case 'open-microphone-settings':
+          if (process.platform === 'win32') await shell.openExternal('ms-settings:privacy-microphone')
+          if (process.platform === 'darwin')
+            await shell.openExternal(
+              'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+            )
+          break
         case 'save-routine':
           storage.saveRoutine(request.name, request.text)
           break
@@ -716,7 +739,8 @@ async function launch() {
     annotations.clear()
     areas.quit()
     globalShortcut.unregisterAll()
-    void Promise.allSettled([task, desktop.release(), clearChromeClipboard()]).then(() => {
+    desktop.clearPointer()
+    void Promise.allSettled([task, clearChromeClipboard()]).then(() => {
       storage.db.close()
       quitReady = true
       app.quit()

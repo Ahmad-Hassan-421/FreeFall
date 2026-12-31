@@ -47,6 +47,16 @@ export class AgentBrowser {
     await this.bridge.request({ action: 'focus' }, AbortSignal.timeout(1500)).catch(() => undefined)
   }
 
+  async openTab(url: URL, signal: AbortSignal) {
+    signal.throwIfAborted()
+    if (this.bridge.canOpenTab) {
+      const opened = await this.bridge.request({ action: 'open-tab', target: url.href }, signal)
+      if (opened !== true) throw new Error('Chrome could not open a tab in the connected window.')
+      return 'Opened ' + displayUrl(url) + ' in a new tab in your connected Chrome window.'
+    }
+    if (await launchChrome(url.href)) return 'Opened ' + displayUrl(url) + ' in Chrome.'
+  }
+
   private async navigate(input: string, ctx: Context) {
     const target = await verifyWebUrl(input)
     this.page = undefined
@@ -58,13 +68,10 @@ export class AgentBrowser {
         return { text: 'Opened ' + displayUrl(target) + ' in the connected Chrome tab.' }
       }
     }
-    ctx.signal.throwIfAborted()
-    if (!(await launchChrome(target.href))) throw new Error('Google Chrome could not be located.')
+    const opened = await this.openTab(target, ctx.signal)
+    if (!opened) throw new Error('Google Chrome could not be located.')
     return {
-      text:
-        'Opened ' +
-        displayUrl(target) +
-        ' in your regular Chrome. For reading or clicking in this tab, select Connect this tab in the FreeFall Chrome Link extension.',
+      text: opened + ' To read or click in this tab, choose Connect this tab in FreeFall Chrome Link.',
     }
   }
 

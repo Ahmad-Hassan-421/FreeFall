@@ -43,6 +43,15 @@ export function directCommand(text: string): DirectCommand | undefined {
     .replace(/(?:,? please| (?:on my laptop|for me))?[!?]+$/i, '')
     .replace(/(?:,? please| on my laptop| for me)$/i, '')
     .trim()
+  const chromeAndSite =
+    /^(?:(?:regular|main|signed-in) )?(?:google )?chrome(?:,? (?:and(?: then)?|then)) (?:open |go to |visit )(.+)$/i.exec(
+      fullTarget,
+    )
+  if (chromeAndSite) {
+    const next = directCommand('Open ' + chromeAndSite[1] + ' in Chrome')
+    if (next?.name === 'open_url')
+      return { name: next.name, input: { ...next.input, browser: 'chrome' } }
+  }
   const browserSuffix =
     / in (?:my |the )?(?:(?:main|regular|signed-in) )?(google chrome|chrome|default browser)\.?$/i.exec(
       fullTarget,
@@ -62,8 +71,9 @@ export function directCommand(text: string): DirectCommand | undefined {
   )
     return { name: 'open_app', input: { name } }
   const address = target.replace(/^(?:the )?(?:website|site) /i, '')
-  const option =
-    browserSuffix?.[1].toLowerCase() === 'default browser' ? { browser: 'default' } : undefined
+  const option = browserSuffix
+    ? { browser: browserSuffix[1].toLowerCase() === 'default browser' ? 'default' : 'chrome' }
+    : undefined
   const key = address.toLowerCase().replace(/\.$/, '')
   if (Object.hasOwn(sites, key)) return { name: 'open_url', input: { url: sites[key], ...option } }
   if (/^https?:\/\/[^\s]+$/i.test(address))

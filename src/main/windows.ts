@@ -14,7 +14,6 @@ export class Windows {
   private hidden = 0
   private panel?: BrowserWindow
   private tray?: Tray
-  private overlays: BrowserWindow[] = []
   private dragOrigin?: { x: number; y: number; bounds: Rectangle }
   private quitting = false
   private view: View = 'history'
@@ -401,14 +400,9 @@ export class Windows {
 
   async hideForCapture<T>(run: () => Promise<T>, annotation?: BrowserWindow) {
     this.hidden++
-    const windows = [
-      this.widget,
-      this.command,
-      this.activity,
-      this.panel,
-      annotation,
-      ...this.overlays,
-    ].filter((window) => window?.isVisible())
+    const windows = [this.widget, this.command, this.activity, this.panel, annotation].filter((window) =>
+      window?.isVisible(),
+    )
     for (const window of windows) window?.hide()
     try {
       return await run()
@@ -419,48 +413,10 @@ export class Windows {
     }
   }
 
-  border(show: boolean) {
-    for (const window of this.overlays) window.destroy()
-    this.overlays = []
-    if (!show) return
-    const { x, y, width, height } = screen.getPrimaryDisplay().bounds
-    const rectangles = [
-      { x, y, width, height: 4 },
-      { x, y: y + height - 4, width, height: 4 },
-      { x, y, width: 4, height },
-      { x: x + width - 4, y, width: 4, height },
-      { x: x + Math.round((width - 390) / 2), y: y + 4, width: 390, height: 30 },
-    ]
-    for (const [index, bounds] of rectangles.entries()) {
-      const window = new BrowserWindow({
-        ...bounds,
-        show: false,
-        frame: false,
-        focusable: false,
-        skipTaskbar: true,
-        hasShadow: false,
-        backgroundColor: '#ff8522',
-        resizable: false,
-        fullscreenable: false,
-        webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false },
-      })
-      window.setAlwaysOnTop(true, 'screen-saver')
-      window.setIgnoreMouseEvents(true)
-      if (index === 4) {
-        const html =
-          '<body style="margin:0;background:#ff8522;color:#111d33;text-align:center;font:600 13px/30px sans-serif">FreeFall is controlling your computer · Press Esc twice to stop</body>'
-        void window.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
-      }
-      window.showInactive()
-      this.overlays.push(window)
-    }
-  }
-
   quit() {
     this.quitting = true
     for (const window of [this.widget, this.command, this.activity, this.panel])
       if (window && !window.isDestroyed()) window.hide()
-    this.border(false)
     this.tray?.destroy()
     this.tray = undefined
   }

@@ -64,7 +64,11 @@ describe('IPC and action policy', () => {
     })
     expect(directCommand('Open YouTube in my regular Chrome.')).toEqual({
       name: 'open_url',
-      input: { url: 'https://www.youtube.com/' },
+      input: { url: 'https://www.youtube.com/', browser: 'chrome' },
+    })
+    expect(directCommand('Open Chrome and open YouTube.')).toEqual({
+      name: 'open_url',
+      input: { url: 'https://www.youtube.com/', browser: 'chrome' },
     })
     expect(directCommand('Open Chrome and send a message')).toBeUndefined()
   })

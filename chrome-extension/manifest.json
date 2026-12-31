@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "FreeFall Chrome Link",
   "description": "Lets FreeFall work in a Chrome tab you explicitly connect.",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "minimum_chrome_version": "116",
   "incognito": "not_allowed",
   "permissions": ["activeTab", "scripting", "storage"],
