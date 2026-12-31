@@ -55,6 +55,7 @@ if (profile && isAbsolute(profile)) app.setPath('userData', profile)
 
 async function launch() {
   const storage = new Storage()
+  await storage.loadLocalMemory()
   const ai = new AIClient((provider) => storage.key(provider))
   const voice = new Voice(() => storage.key('gemini'))
   const bridge = new ChromeBridge(
@@ -113,10 +114,7 @@ async function launch() {
     clearAnnotations: () => annotations.clear(),
     commandHidden: cancelVoice,
   })
-  const desktop = new Desktop(
-    (run) => areas.hideForCapture(run, annotations.window),
-    () => storage.settings,
-  )
+  const desktop = new Desktop((run) => areas.hideForCapture(run, annotations.window), storage)
   const openChromeVisibly = (url: URL | undefined, ctx: Context) =>
     desktop.openChrome(url, ctx, () => browser.bringForward())
   const browser: AgentBrowser = new AgentBrowser(bridge, openChromeVisibly)
@@ -136,7 +134,7 @@ async function launch() {
     ],
     () => {
       const { width, height } = screen.getPrimaryDisplay().size
-      return systemPrompt(platform() + ' ' + release(), width + '×' + height, storage.settings.memory)
+      return systemPrompt(platform() + ' ' + release(), width + '×' + height)
     },
     (update) => {
       status = update.status
@@ -585,6 +583,7 @@ async function launch() {
             !storage.get('cloudVoiceConsent', false) ||
             active?.id !== request.id ||
             active.status !== 'complete' ||
+            active.localOnly ||
             !active.answer ||
             spokenId === active.id
           )
@@ -644,6 +643,8 @@ async function launch() {
           if (request.settings.spokenReplies && !(await authorizeVoice(owner))) return { ok: true }
           if (request.settings.voiceEnabled === false) cancelVoice()
           else if (request.settings.spokenReplies === false) speaking?.abort()
+          if (request.settings.memory !== undefined)
+            await storage.setLocalMemory(request.settings.memory)
           storage.updateSettings(request.settings)
           if (request.settings.launchAtLogin !== undefined && storage.get('onboarded', false))
             loginSetting()
@@ -696,13 +697,28 @@ async function launch() {
             await confirm(
               owner,
               'Clear local history?',
-              'FreeFall will delete your saved conversations, action logs, and screenshot thumbnails.',
+              'FreeFall will delete saved conversations and action logs.',
               'Clear history',
             )
           ) {
             storage.clearHistory()
             active = undefined
             history = []
+          }
+          break
+        case 'clear-screen-memory':
+          if (!areas.isPanel(event.sender) || runner.running)
+            throw new Error('Open Settings and stop the current task before clearing screen memory.')
+          if (
+            await confirm(
+              owner,
+              'Clear local screen memory?',
+              'This removes saved screen notes and remembered Chrome controls.',
+              'Clear screen memory',
+            )
+          ) {
+            storage.clearScreenMemory()
+            if (active?.localOnly) active = undefined
           }
           break
         case 'open-logs': {

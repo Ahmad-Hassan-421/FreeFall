@@ -347,7 +347,7 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
       <section className="surface">
         <h2>Privacy and limits</h2>
         <Toggle
-          label="Ask before sharing desktop screenshots"
+          label="Ask before taking a local screenshot"
           checked={settings.askScreenshot}
           onChange={(value) => update({ askScreenshot: value })}
         />
@@ -403,7 +403,12 @@ export function SettingsView({ state, send }: Omit<Shared, 'error'>) {
       </section>
       <section className="surface">
         <h2>Memory</h2>
-        <p className="muted">Preferences included with future tasks.</p>
+        <p className="muted">
+          FreeFall keeps encrypted screen notes and verified control locations on this device. Capture
+          images are discarded after local processing.
+        </p>
+        <button onClick={() => void send({ type: 'clear-screen-memory' })}>Clear screen memory</button>
+        <p className="muted">Your personal notes also stay on this device.</p>
         <textarea
           defaultValue={settings.memory}
           aria-label="What FreeFall should remember"

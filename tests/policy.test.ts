@@ -70,6 +70,11 @@ describe('IPC and action policy', () => {
       name: 'open_url',
       input: { url: 'https://www.youtube.com/', browser: 'chrome' },
     })
+    expect(directCommand('Open YouTube from my taskbar.')).toEqual({
+      name: 'open_url',
+      input: { url: 'https://www.youtube.com/', browser: 'chrome' },
+    })
+    expect(directCommand('Describe my screen')).toEqual({ name: 'screen_screenshot', input: {} })
     expect(directCommand('Open Chrome and inside a new tab, open YouTube.')).toEqual({
       name: 'open_url',
       input: { url: 'https://www.youtube.com/', browser: 'chrome' },

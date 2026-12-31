@@ -75,15 +75,15 @@ export function Onboarding({ state, send, error }: Shared) {
             <>
               <h1>Choose what you share</h1>
               <p>
-                Gemini’s free tier may use prompts and screenshots to improve its models, including human
-                review. FreeFall requests providers that deny data collection on OpenRouter.
+                Gemini’s free tier may use prompts to improve its models, including human review.
+                FreeFall requests providers that deny data collection on OpenRouter.
               </p>
               <p>
                 History stays in a local SQLite file. Site and file content FreeFall reads may go to the
                 active AI provider as part of your task.
               </p>
               <Toggle
-                label="Ask before sharing desktop screenshots"
+                label="Ask before taking a local screenshot"
                 checked={state.settings.askScreenshot}
                 onChange={(checked) =>
                   void send({ type: 'settings', settings: { askScreenshot: checked } })
@@ -325,12 +325,6 @@ function TaskDetails({ record, send }: { record: Conversation; send: Send }) {
           </span>
           <strong>{action.summary}</strong>
           {action.result && <p>{action.result}</p>}
-          {action.image && (
-            <details>
-              <summary>Screenshot</summary>
-              <img src={action.image} alt="Screenshot captured during this task" />
-            </details>
-          )}
         </div>
       ))}
     </div>

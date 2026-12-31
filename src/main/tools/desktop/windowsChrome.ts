@@ -13,13 +13,16 @@ const layout = z.object({
   newTab: clickable.optional(),
   address: clickable.optional(),
   addressMatches: z.boolean().optional(),
+  valid: z.boolean().optional(),
 })
+export type ChromeTarget = 'icon' | 'newTab' | 'address'
 
 export async function chromeControls(
   handle: number,
-  mode: 'browser' | 'taskbar',
+  mode: 'browser' | 'taskbar' | 'address',
   signal: AbortSignal,
   expect?: string,
+  probe?: Point & { kind: ChromeTarget },
 ) {
   const powershell = join(
     process.env.WINDIR ?? 'C:/Windows',
@@ -35,6 +38,9 @@ export async function chromeControls(
         FREEFALL_CHROME_WINDOW: String(handle),
         FREEFALL_CHROME_SCAN: mode,
         FREEFALL_CHROME_EXPECT: expect ?? '',
+        FREEFALL_CHROME_POINT_KIND: probe?.kind ?? '',
+        FREEFALL_CHROME_POINT_X: String(probe?.x ?? 0),
+        FREEFALL_CHROME_POINT_Y: String(probe?.y ?? 0),
       },
       signal,
       timeout: 3500,

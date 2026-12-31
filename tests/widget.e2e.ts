@@ -67,6 +67,18 @@ test('Windows widget onboarding, command execution, provider fallback and histor
         const body = JSON.parse(
           String(init?.body ?? (input instanceof Request ? await input.text() : '{}')),
         )
+        if (url.endsWith('/interactions') && body.model === 'gemini-transcribe-1') {
+          const audio = body.input?.[0]
+          if (
+            audio?.type !== 'audio' ||
+            audio.mime_type !== 'audio/wav' ||
+            !audio.data?.startsWith('UklGR')
+          )
+            return Response.json({ error: { message: 'Missing recording' } }, { status: 400 })
+          return Response.json({
+            steps: [{ type: 'model_output', content: [{ type: 'text', text: 'What time is it?' }] }],
+          })
+        }
         if (url.endsWith('gemini-3.5-flash-lite:generateContent')) {
           const audio = body.contents?.[0]?.parts?.[0]?.inlineData
           if (audio?.mimeType !== 'audio/wav' || !audio.data?.startsWith('UklGR'))

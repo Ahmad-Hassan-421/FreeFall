@@ -56,6 +56,7 @@ export const requestSchema = z.discriminatedUnion('type', [
         'finish-onboarding',
         'stop',
         'clear-history',
+        'clear-screen-memory',
         'open-logs',
         'open-permissions',
         'open-microphone-settings',
@@ -132,7 +133,6 @@ export type Activity = {
   result?: string
   provider?: Provider
   model?: string
-  image?: string
 }
 export type Conversation = {
   id: string
@@ -140,6 +140,7 @@ export type Conversation = {
   answer?: string
   started: number
   status: 'running' | 'complete' | 'stopped' | 'error'
+  localOnly?: boolean
   actions: Activity[]
 }
 export type Routine = { id: string; name: string; text: string }

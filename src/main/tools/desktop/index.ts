@@ -1,15 +1,9 @@
-import {
-  desktopCapturer,
-  globalShortcut,
-  nativeImage,
-  screen,
-  systemPreferences,
-  type NativeImage,
-} from 'electron'
+import { desktopCapturer, globalShortcut, screen, systemPreferences } from 'electron'
 import { setTimeout as delay } from 'node:timers/promises'
+import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { defineTool, looksSensitive, type Context } from '../../agent/safety'
-import type { Settings } from '../../../shared/contracts'
+import type { Storage } from '../../storage'
 import { contains, pixels, type Point } from './coordinates'
 
 const axis = z.number().int().min(0).max(1000)
@@ -18,9 +12,13 @@ import { openNativeInput, spacePressed, tapKey } from './native'
 import { CursorHalo } from './cursorHalo'
 import { PointerHandoff, PointerMotion } from './pointer'
 import { browserExecutable, launchChrome } from '../local/browserApps'
-import { chromeControls, chromeWindows } from './windowsChrome'
+import { chromeControls, chromeWindows, type ChromeTarget } from './windowsChrome'
+import { readScreen } from './readScreen'
 type Nut = ReturnType<typeof openNativeInput>
 type Button = 'left' | 'right'
+const observations = z
+  .array(z.object({ fingerprint: z.string().max(64), note: z.string().max(1600) }))
+  .max(16)
 
 export const permissions = () => ({
   screen:
@@ -37,7 +35,7 @@ export class Desktop {
 
   constructor(
     private readonly hideForCapture: <T>(run: () => Promise<T>) => Promise<T>,
-    private readonly settings: () => Pick<Settings, 'screenshotSize' | 'askScreenshot' | 'actionSpeed'>,
+    private readonly storage: Storage,
   ) {}
 
   private timing() {
@@ -45,7 +43,7 @@ export class Desktop {
       deliberate: { focus: 280, event: 45, travel: 420 },
       balanced: { focus: 120, event: 12, travel: 280 },
       fast: { focus: 65, event: 5, travel: 170 },
-    }[this.settings().actionSpeed]
+    }[this.storage.settings.actionSpeed]
   }
 
   private input() {
@@ -79,79 +77,103 @@ export class Desktop {
     }
   }
 
-  private async capture(
-    ctx: Context,
-    grid: boolean,
-    crop?: { x1: number; y1: number; x2: number; y2: number },
-  ) {
+  private async capture(ctx: Context) {
     if (!permissions().screen)
       throw new Error('Allow Screen Recording for FreeFall in System Settings and reopen the app.')
-    const approved = await ctx.permit(this.settings().askScreenshot ? 'confirm' : 'allow', {
-      kind: 'risk',
-      title: 'Share a desktop screenshot?',
-      detail:
-        'The primary display may include private information. The image goes to the active AI provider and stays in local history.',
-      target: 'Primary display',
-    })
-    if (!approved) return { text: 'The user declined to share a screenshot.', failed: true }
+    if (
+      this.storage.settings.askScreenshot &&
+      !(await ctx.permit('confirm', {
+        kind: 'risk',
+        title: 'Capture your screen locally?',
+        detail: 'FreeFall reads it on this device, discards the image, and keeps an encrypted note.',
+        target: 'Primary display',
+      }))
+    )
+      return { text: 'The local capture was declined.', failed: true }
+
     ctx.signal.throwIfAborted()
     const display = screen.getPrimaryDisplay()
-    const max = this.settings().screenshotSize
-    const factor = crop
-      ? display.scaleFactor
-      : Math.min(display.scaleFactor, max / Math.max(display.size.width, display.size.height))
-    const width = Math.round(display.size.width * factor)
-    const height = Math.round(display.size.height * factor)
-    const image = await this.hideForCapture(async () => {
+    const retained = observations.safeParse(
+      await this.storage.privateNote('screen/observations').then((json) => {
+        try {
+          return JSON.parse(json ?? '[]') as unknown
+        } catch {
+          return []
+        }
+      }),
+    )
+    const past = retained.success ? retained.data : []
+    const scan = await this.hideForCapture(async () => {
       await delay(130, undefined, { signal: ctx.signal })
       const foreground = this.activeWindow()
-      const sources = await desktopCapturer.getSources({
-        types: ['screen'],
-        thumbnailSize: { width, height },
-        fetchWindowIcons: false,
-      })
-      const source =
-        sources.find((entry) => entry.display_id === String(display.id)) ??
-        (sources.length === 1 ? sources[0] : undefined)
-      if (!source || source.thumbnail.isEmpty())
-        throw new Error('Could not capture the primary display.')
+      const capture = async (size: number) => {
+        ctx.signal.throwIfAborted()
+        const scale = Math.min(
+          display.scaleFactor,
+          size / Math.max(display.size.width, display.size.height),
+        )
+        const sources = await desktopCapturer.getSources({
+          types: ['screen'],
+          thumbnailSize: {
+            width: Math.max(1, Math.round(display.size.width * scale)),
+            height: Math.max(1, Math.round(display.size.height * scale)),
+          },
+          fetchWindowIcons: false,
+        })
+        const result =
+          sources.find(({ display_id }) => display_id === String(display.id)) ??
+          (sources.length === 1 ? sources[0] : undefined)
+        if (!result || result.thumbnail.isEmpty())
+          throw new Error('Could not capture the primary display.')
+        ctx.signal.throwIfAborted()
+        return result.thumbnail
+      }
+      const fingerprint = async () => {
+        const bitmap = (await capture(192)).toBitmap()
+        try {
+          return createHash('sha256').update(this.displayIdentity()).update(bitmap).digest('hex')
+        } finally {
+          bitmap.fill(0)
+        }
+      }
+      const before = past.length ? await fingerprint() : undefined
+      const cached = before ? past.find((item) => item.fingerprint === before) : undefined
+      if (cached) return { cached: true, note: cached.note }
+      const key = before ?? (await fingerprint())
+      const png = (await capture(this.storage.settings.screenshotSize)).toPNG()
+      let text
+      try {
+        const lines = await readScreen(png, ctx.signal)
+        text = lines
+          ?.map((line) => this.storage.clean(line.trim()))
+          .filter((line) => line && !looksSensitive(line))
+          .join('\n')
+          .slice(0, 1600)
+      } finally {
+        png.fill(0)
+      }
       this.observedWindow = this.activeWindow() === foreground ? foreground : undefined
-      return source.thumbnail
+      this.display = this.displayIdentity()
+      if (!text) return { note: undefined }
+      const after = await fingerprint()
+      return { note: text, fingerprint: key === after ? key : '' }
     })
-    const original = image.getSize()
-    let result = image
-    if (crop) {
-      const area = { x: 0, y: 0, ...original }
-      const start = pixels({ x: crop.x1, y: crop.y1 }, area)
-      const end = pixels({ x: crop.x2, y: crop.y2 }, area)
-      const clipped = image.crop({
-        x: start.x,
-        y: start.y,
-        width: end.x - start.x + 1,
-        height: end.y - start.y + 1,
-      })
-      const size = clipped.getSize()
-      const scale = Math.min(3, max / Math.max(size.width, size.height))
-      result = clipped.resize({
-        width: Math.max(1, Math.round(size.width * scale)),
-        height: Math.max(1, Math.round(size.height * scale)),
-      })
-    }
-    if (grid) result = addGrid(result)
-    const size = result.getSize()
-    this.display = this.displayIdentity()
+    if (scan.cached) return { text: 'Reused an encrypted local screen note.', localNote: scan.note }
+    if (!scan.note)
+      return {
+        text: 'Captured and discarded the screen. No text was available from local screen recognition.',
+      }
+    ctx.signal.throwIfAborted()
+    const notes = [
+      { fingerprint: scan.fingerprint, note: scan.note },
+      ...past.filter((entry) => entry.note !== scan.note),
+    ].slice(0, 16)
+    const saved = await this.storage.savePrivateNote('screen/observations', JSON.stringify(notes))
     return {
-      text:
-        'Screenshot ' +
-        size.width +
-        '×' +
-        size.height +
-        (crop
-          ? '. Zoom bounds in global coordinates: ' +
-            [crop.x1, crop.y1, crop.x2, crop.y2].join(', ') +
-            '.'
-          : '. Coordinates use 0–1000 across the full primary display.'),
-      image: 'data:image/jpeg;base64,' + result.toJPEG(70).toString('base64'),
+      text: saved
+        ? 'Updated encrypted local screen memory and discarded the capture.'
+        : 'Discarded the capture. Encrypted memory is unavailable.',
+      localNote: scan.note,
     }
   }
 
@@ -270,6 +292,32 @@ export class Desktop {
     }
   }
 
+  private async chromeTarget(
+    kind: ChromeTarget,
+    owner: number,
+    windows: ReturnType<typeof chromeWindows>,
+    signal: AbortSignal,
+  ) {
+    const key = 'screen/chrome-' + kind
+    const mode = kind === 'icon' ? 'taskbar' : kind === 'address' ? 'address' : 'browser'
+    const raw = await this.storage.privateNote(key)
+    if (raw) {
+      const point = z.object({ x: z.number().int(), y: z.number().int() })
+      const cached = point.safeParse(JSON.parse(raw))
+      if (cached.success && windows.at(cached.data) === owner) {
+        const verified = await chromeControls(owner, mode, signal, undefined, {
+          ...cached.data,
+          kind,
+        }).catch(() => undefined)
+        if (verified?.valid) return cached.data
+      }
+    }
+    signal.throwIfAborted()
+    const fresh = (await chromeControls(owner, mode, signal))[kind]
+    if (fresh) await this.storage.savePrivateNote(key, JSON.stringify({ x: fresh.x, y: fresh.y }))
+    return fresh
+  }
+
   async openChrome(url: URL | undefined, ctx: Context, selectLinked: () => Promise<void>) {
     if (process.platform !== 'win32') return undefined
     const executable = browserExecutable('Google Chrome')
@@ -316,12 +364,12 @@ export class Desktop {
             }
             if (!selected) {
               const taskbar = windows.taskbar()
-              const layout = taskbar
-                ? await chromeControls(taskbar, 'taskbar', signal).catch(() => undefined)
+              const icon = taskbar
+                ? await this.chromeTarget('icon', taskbar, windows, signal).catch(() => undefined)
                 : undefined
               signal.throwIfAborted()
-              if (layout?.icon) {
-                await click(layout.icon, taskbar)
+              if (icon) {
+                await click(icon, taskbar)
                 chrome = await waitForChrome(signal)
                 pinned = Boolean(chrome)
               }
@@ -342,17 +390,17 @@ export class Desktop {
                   ? 'Clicked Chrome on the Windows taskbar.'
                   : 'Brought your Chrome window forward.',
               }
-            const { newTab } = await chromeControls(chrome, 'browser', signal)
+            const newTab = await this.chromeTarget('newTab', chrome, windows, signal)
             if (!newTab)
               throw new Error(
                 'Chrome’s New tab button is unavailable. Leave full screen or open a normal Chrome window.',
               )
             await click(newTab, chrome)
             await delay(150, undefined, { signal })
-            const { address } = await chromeControls(chrome, 'browser', signal)
+            const address = await this.chromeTarget('address', chrome, windows, signal)
             if (!address) throw new Error('Chrome’s address bar is unavailable in this window.')
             await click(address, chrome)
-            const focused = await chromeControls(chrome, 'browser', signal)
+            const focused = await chromeControls(chrome, 'address', signal)
             motion.check()
             if (!focused.address?.focused) throw new Error('Chrome’s address bar did not receive focus.')
             tapKey(nut, 'a', 'control')
@@ -361,7 +409,7 @@ export class Desktop {
               nut.typeString(chunk)
               await delay(25, undefined, { signal })
             }
-            const typed = await chromeControls(chrome, 'browser', signal, url.href)
+            const typed = await chromeControls(chrome, 'address', signal, url.href)
             motion.check()
             if (!typed.address?.focused || !typed.addressMatches)
               throw new Error('Chrome’s address bar changed before the address could be submitted.')
@@ -405,26 +453,16 @@ export class Desktop {
     return [
       defineTool({
         name: 'screen_screenshot',
-        description:
-          'Capture the primary display for the AI provider. An optional grid helps judge coordinates.',
-        schema: z.object({ grid: z.boolean().optional() }).strict(),
+        description: 'Read the primary display locally and update encrypted screen notes.',
+        localOnly: true,
+        schema: z.object({}).strict(),
         risk: 'classify',
         summary: () => 'Capturing the primary display',
-        run: ({ grid }, ctx) => this.capture(ctx, Boolean(grid)),
-      }),
-      defineTool({
-        name: 'screen_zoom',
-        description: 'Zoom into a rectangle on the primary display (normalized coordinates).',
-        schema: z
-          .object({ x1: axis, y1: axis, x2: axis, y2: axis })
-          .strict()
-          .refine(({ x1, x2, y1, y2 }) => x2 - x1 >= 10 && y2 - y1 >= 10),
-        risk: 'classify',
-        summary: () => 'Zooming into the primary display',
-        run: (rect, ctx) => this.capture(ctx, false, rect),
+        run: (_input, ctx) => this.capture(ctx),
       }),
       defineTool({
         name: 'mouse_click',
+        localOnly: true,
         description:
           'Click the specified location inside the active supported app. Coordinates are 0–1000.',
         schema: point
@@ -441,6 +479,7 @@ export class Desktop {
       }),
       defineTool({
         name: 'mouse_move',
+        localOnly: true,
         description: 'Move the pointer inside the active supported app.',
         schema: point,
         risk: 'allow',
@@ -449,6 +488,7 @@ export class Desktop {
       }),
       defineTool({
         name: 'mouse_drag',
+        localOnly: true,
         description: 'Drag inside the active supported app.',
         schema: z.object({ from: point, to: point }).strict(),
         risk: 'confirm',
@@ -464,6 +504,7 @@ export class Desktop {
       }),
       defineTool({
         name: 'mouse_scroll',
+        localOnly: true,
         description: 'Scroll inside the active supported app.',
         schema: point.extend({ amount: z.number().int().min(-8).max(8) }).strict(),
         risk: 'allow',
@@ -602,47 +643,4 @@ export class Desktop {
       }),
     ]
   }
-}
-
-function addGrid(image: NativeImage) {
-  const { width, height } = image.getSize()
-  const bitmap = image.toBitmap()
-  const color = (x: number, y: number, bright: boolean) => {
-    if (x >= width || y >= height || x < 0 || y < 0) return
-    const offset = (y * width + x) * 4
-    for (let channel = 0; channel < 3; channel++)
-      bitmap[offset + channel] = bright ? 255 : bitmap[offset + channel] * 0.6 + 42
-  }
-  const digits = [
-    '111101101101111',
-    '010110010010111',
-    '111001111100111',
-    '111001111001111',
-    '101101111001001',
-    '111100111001111',
-    '111100111101111',
-    '111001001001001',
-    '111101111101111',
-    '111101111001111',
-  ]
-  const label = (value: number, left: number, top: number) => {
-    Array.from(String(value)).forEach((digit, index) => {
-      Array.from(digits[Number(digit)]).forEach((pixel, at) => {
-        if (pixel === '0') return
-        for (let dx = 0; dx < 2; dx++)
-          for (let dy = 0; dy < 2; dy++) {
-            color(left + index * 8 + (at % 3) * 2 + dx, top + Math.floor(at / 3) * 2 + dy, true)
-          }
-      })
-    })
-  }
-  for (let i = 1; i < 10; i++) {
-    const x = Math.round((width * i) / 10)
-    const y = Math.round((height * i) / 10)
-    for (let row = 0; row < height; row++) color(x, row, false)
-    for (let col = 0; col < width; col++) color(col, y, false)
-    label(i * 100, x + 2, 3)
-    label(i * 100, 3, y + 2)
-  }
-  return nativeImage.createFromBitmap(bitmap, { width, height })
 }

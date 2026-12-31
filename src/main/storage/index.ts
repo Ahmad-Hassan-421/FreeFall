@@ -27,6 +27,7 @@ export class Storage {
   readonly db: Database.Database
   private readonly defaults: Settings
   private readonly development = loadDevelopmentEnv()
+  private localMemory = ''
 
   constructor() {
     mkdirSync(this.root, { recursive: true, mode: 0o700 })
@@ -48,7 +49,7 @@ export class Storage {
       maxSteps: number(env.AGENT_MAX_STEPS, 40, 80),
       maxMinutes: number(env.AGENT_MAX_MINUTES, 15, 60),
       screenshotSize: 1280,
-      askScreenshot: true,
+      askScreenshot: false,
       launchAtLogin: true,
       startOn: false,
       voiceEnabled: true,
@@ -67,7 +68,7 @@ export class Storage {
   }
 
   private migrate() {
-    const version = this.db.pragma('user_version', { simple: true })
+    const version = Number(this.db.pragma('user_version', { simple: true }))
     if (version === 0)
       this.db.transaction(() => {
         this.db.exec(`
@@ -91,6 +92,19 @@ export class Storage {
         PRAGMA user_version = 1;
       `)
       })()
+    if (version < 2) {
+      const stored = this.db.prepare('SELECT 1 FROM actions_log WHERE image IS NOT NULL LIMIT 1').get()
+      this.db.transaction(() => {
+        const preferences = this.get<Partial<Settings>>('preferences', {})
+        if (preferences.askScreenshot !== undefined)
+          this.set('preferences', { ...preferences, askScreenshot: false })
+        this.db.exec(
+          'UPDATE actions_log SET image = NULL WHERE image IS NOT NULL; PRAGMA user_version = 2;',
+        )
+      })()
+      if (stored)
+        this.db.exec('PRAGMA wal_checkpoint(TRUNCATE); VACUUM; PRAGMA wal_checkpoint(TRUNCATE);')
+    }
   }
 
   get<T>(key: string, fallback: T): T {
@@ -104,11 +118,73 @@ export class Storage {
   }
 
   get settings(): Settings {
-    return settingsSchema.parse({ ...this.defaults, ...this.get<Partial<Settings>>('preferences', {}) })
+    return settingsSchema.parse({
+      ...this.defaults,
+      ...this.get<Partial<Settings>>('preferences', {}),
+      memory: this.localMemory,
+    })
   }
 
   updateSettings(update: Partial<Settings>) {
-    this.set('preferences', { ...this.settings, ...update })
+    const { memory: _memory, ...preferences } = { ...this.settings, ...update }
+    void _memory
+    this.set('preferences', preferences)
+  }
+
+  async privateNote(key: string) {
+    const value = this.get('private:' + key, '')
+    if (!value) return undefined
+    if (!(await this.privateStorageAvailable())) return undefined
+    try {
+      const decrypted = await safeStorage.decryptStringAsync(Buffer.from(value, 'base64'))
+      if (decrypted.shouldReEncrypt) await this.savePrivateNote(key, decrypted.result)
+      return decrypted.result
+    } catch {
+      return undefined
+    }
+  }
+
+  async savePrivateNote(key: string, value: string) {
+    if (!(await this.privateStorageAvailable())) return false
+    try {
+      this.set('private:' + key, (await safeStorage.encryptStringAsync(value)).toString('base64'))
+      return true
+    } catch {
+      return false
+    }
+  }
+
+  private async privateStorageAvailable() {
+    return (
+      (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text') &&
+      (await safeStorage.isAsyncEncryptionAvailable().catch(() => false))
+    )
+  }
+
+  async loadLocalMemory() {
+    const legacy = this.get<Partial<Settings>>('preferences', {}).memory
+    this.localMemory = (await this.privateNote('preferences')) ?? ''
+    if (
+      legacy !== undefined &&
+      (!legacy || this.localMemory || (await this.savePrivateNote('preferences', legacy)))
+    ) {
+      this.localMemory ||= legacy
+      this.updateSettings({})
+      this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
+    }
+  }
+
+  async setLocalMemory(text: string) {
+    if (!(await this.savePrivateNote('preferences', text)))
+      throw new Error(
+        'Encrypted memory is unavailable. Unlock this computer’s secure storage and try again.',
+      )
+    this.localMemory = text
+  }
+
+  clearScreenMemory() {
+    this.db.prepare("DELETE FROM settings WHERE key LIKE 'private:screen/%'").run()
+    this.db.exec('PRAGMA wal_checkpoint(TRUNCATE);')
   }
 
   get scratch() {
@@ -235,26 +311,15 @@ export class Storage {
     const result = action.result ? this.clean(action.result).slice(0, 1000) : undefined
     const row = this.db
       .prepare(
-        'INSERT INTO actions_log (conversation, at, tool, summary, result, provider, model, image) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO actions_log (conversation, at, tool, summary, result, provider, model) VALUES (?, ?, ?, ?, ?, ?, ?)',
       )
-      .run(
-        id,
-        at,
-        action.tool,
-        summary,
-        result ?? null,
-        action.provider ?? null,
-        action.model ?? null,
-        action.image ?? null,
-      )
+      .run(id, at, action.tool, summary, result ?? null, action.provider ?? null, action.model ?? null)
     return { ...action, summary, result, id: Number(row.lastInsertRowid), at }
   }
 
-  updateAction(id: number, result: string, image?: string) {
+  updateAction(id: number, result: string) {
     const cleaned = this.clean(result).slice(0, 1000)
-    this.db
-      .prepare('UPDATE actions_log SET result = ?, image = ? WHERE id = ?')
-      .run(cleaned, image ?? null, id)
+    this.db.prepare('UPDATE actions_log SET result = ? WHERE id = ?').run(cleaned, id)
     return cleaned
   }
 
@@ -270,13 +335,11 @@ export class Storage {
       )
       .all() as Omit<Conversation, 'actions'>[]
     const actions = this.db.prepare(
-      'SELECT * FROM actions_log WHERE conversation = ? ORDER BY id DESC LIMIT 120',
+      'SELECT id, at, tool, summary, result, provider, model FROM actions_log WHERE conversation = ? ORDER BY id DESC LIMIT 120',
     )
-    return conversations.map((record, index) => ({
+    return conversations.map((record) => ({
       ...record,
-      actions: (actions.all(record.id) as Activity[])
-        .reverse()
-        .map((item) => ({ ...item, image: index === 0 ? item.image : undefined })),
+      actions: (actions.all(record.id) as Activity[]).reverse(),
     }))
   }
 

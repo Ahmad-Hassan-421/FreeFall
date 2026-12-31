@@ -278,7 +278,7 @@ export function Command({ state, send, error }: Shared) {
                 onClick={() =>
                   void send({
                     type: 'start',
-                    text: 'Take a screenshot of my primary display and briefly describe the screen. Do not interact.',
+                    text: 'Describe my screen',
                   })
                 }
               >

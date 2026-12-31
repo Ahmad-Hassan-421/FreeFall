@@ -16,6 +16,42 @@ function Get-Target($element) {
   return @{ x = [int][Math]::Round($point.X); y = [int][Math]::Round($point.Y); focused = $data.HasKeyboardFocus }
 }
 
+function Is-Control($data, $kind) {
+  if ($kind -eq 'icon') {
+    return $data.ControlType -eq $types::Button -and (
+      $data.AutomationId -match '^Appid:\s*Chrome$' -or $data.Name -match '^Google Chrome(?:$|\s*[-–])'
+    )
+  }
+  if ($kind -eq 'newTab') {
+    return $data.ControlType -eq $types::Button -and (
+      $data.ClassName -match '^(?:NewTabButton|NewTabButtonView)$' -or
+      $data.AutomationId -eq 'NewTabButton' -or $data.Name -eq 'New tab'
+    )
+  }
+  return $data.ControlType -eq $types::Edit -and (
+    $data.ClassName -eq 'OmniboxViewViews' -or $data.AutomationId -eq 'addressEditBox' -or
+    $data.Name -eq 'Address and search bar'
+  )
+}
+
+if ($env:FREEFALL_CHROME_POINT_KIND) {
+  $kind = $env:FREEFALL_CHROME_POINT_KIND
+  $point = [System.Windows.Point]::new([int]$env:FREEFALL_CHROME_POINT_X, [int]$env:FREEFALL_CHROME_POINT_Y)
+  $under = $ae::FromPoint($point)
+  for ($i = 0; $null -ne $under -and $i -lt 5; $i++) {
+    $info = $under.Current
+    if (Is-Control $info $kind) {
+      @{ valid = ($info.IsEnabled -and -not $info.IsOffscreen -and $info.BoundingRectangle.Contains($point)) } |
+        ConvertTo-Json -Compress
+      exit
+    }
+    if ($info.ControlType -eq $types::Document) { break }
+    $under = $walker.GetParent($under)
+  }
+  '{"valid":false}'
+  exit
+}
+
 $root = $ae::FromHandle([IntPtr][long]$env:FREEFALL_CHROME_WINDOW)
 $queue = New-Object 'System.Collections.Generic.Queue[System.Windows.Automation.AutomationElement]'
 $queue.Enqueue($root)
@@ -25,24 +61,16 @@ for ($i = 0; $queue.Count -gt 0 -and $i -lt 320; $i++) {
   $data = $element.Current
   if ($data.ControlType -eq $types::Document) { continue }
   if ($env:FREEFALL_CHROME_SCAN -eq 'taskbar') {
-    if ($data.ControlType -eq $types::Button -and (
-      $data.AutomationId -match '^Appid:\s*Chrome$' -or $data.Name -match '^Google Chrome(?:$|\s*[-–])'
-    )) {
+    if (Is-Control $data 'icon') {
       $target = Get-Target $element
       if ($null -ne $target) { $result.icon = $target; break }
     }
   } else {
-    if ($data.ControlType -eq $types::Button -and (
-      $data.ClassName -match '^(?:NewTabButton|NewTabButtonView)$' -or
-      $data.AutomationId -eq 'NewTabButton' -or $data.Name -eq 'New tab'
-    )) {
+    if (Is-Control $data 'newTab') {
       $target = Get-Target $element
       if ($null -ne $target) { $result.newTab = $target }
     }
-    if ($data.ControlType -eq $types::Edit -and (
-      $data.ClassName -eq 'OmniboxViewViews' -or $data.AutomationId -eq 'addressEditBox' -or
-      $data.Name -eq 'Address and search bar'
-    )) {
+    if (Is-Control $data 'address') {
       $target = Get-Target $element
       if ($null -ne $target) {
         $result.address = $target
@@ -53,7 +81,7 @@ for ($i = 0; $queue.Count -gt 0 -and $i -lt 320; $i++) {
         }
       }
     }
-    if ($result.newTab -and $result.address) { break }
+    if ($result.address -and ($env:FREEFALL_CHROME_SCAN -eq 'address' -or $result.newTab)) { break }
   }
   try {
     $child = $walker.GetFirstChild($element)

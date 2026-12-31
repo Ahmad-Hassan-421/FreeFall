@@ -1,7 +1,7 @@
 import type { z } from 'zod'
 import type { Approval, ApprovalMode } from '../../shared/contracts'
 
-export type ToolOutput = { text: string; image?: string; failed?: boolean }
+export type ToolOutput = { text: string; localNote?: string; failed?: boolean }
 export type Risk = 'allow' | 'ordinary' | 'confirm' | 'classify' | 'deny'
 export type ActionRisk = Exclude<Risk, 'classify' | 'deny'>
 export type RequestApproval = (
@@ -20,6 +20,7 @@ export function needsApproval(risk: Exclude<Risk, 'deny'>, mode: ApprovalMode) {
 export type Tool<Input = unknown> = {
   name: string
   description: string
+  localOnly?: boolean
   schema: z.ZodType<Input>
   risk: Risk | ((input: Input) => Risk)
   summary: (input: Input) => string
@@ -29,6 +30,7 @@ export type Tool<Input = unknown> = {
 export type RegisteredTool = {
   name: string
   description: string
+  localOnly?: boolean
   schema: z.ZodType
   inspect: (input: unknown) => {
     risk: Risk
@@ -41,6 +43,7 @@ export function defineTool<Input>(tool: Tool<Input>): RegisteredTool {
   return {
     name: tool.name,
     description: tool.description,
+    localOnly: tool.localOnly,
     schema: tool.schema,
     inspect(raw) {
       const input = tool.schema.parse(raw)

@@ -38,6 +38,8 @@ The default stop shortcut is **Ctrl/Cmd+Shift+Esc**. If the OS already owns it, 
 
 On Windows, try **Open Chrome and, inside a new tab, open YouTube**. FreeFall highlights the cursor as it clicks the Chrome taskbar button when available, clicks **New tab** and the address bar, and types the address. When Chrome is already in front, it starts at **New tab**. If the taskbar button is unavailable, FreeFall brings the installed browser forward through Windows and uses its visible toolbar.
 
+**Open YouTube from my taskbar** uses the same local route. FreeFall verifies remembered Chrome control locations against Windows before clicking and updates them when the layout changes.
+
 Connect Chrome Link to select a particular signed-in window when several are open, or for actions inside a page.
 
 1. In **Settings → Chrome**, choose **Open Chrome extensions** and **Extension folder**.
@@ -55,11 +57,18 @@ The extension can read visible text and use controls on the connected tab. Sign-
 - **Voice.** The first use asks for permission to send audio and spoken reply text to Gemini. The compact voice panel detects pauses locally and sends one utterance at a time. The microphone releases when you end the session, close the command box, or leave the session idle for five minutes. Say **Stop listening** to end the session by voice. In **Settings → Voice**, turn off automatic sending to review commands first, or enable spoken replies and choose a voice. Voice requires an internet connection and uses your Gemini project’s quota.
 - **Files.** Add folders such as Downloads in **Settings → Privacy and limits**. The default scratch folder is `Documents/FreeFall/workspace`. FreeFall asks before overwriting, moving, or trashing files.
 - **Desktop.** FreeFall brings matching open Windows app windows forward before trying a launcher. An orange ring follows the real cursor during approved actions in supported apps, including Calculator, Settings, Notepad, Paint, and Office. Press **Space** or move your mouse to interrupt the action. **Continue** lets FreeFall reassess the screen from your new state. Enter credentials and payment details yourself through **Take over**.
+
+## Local screen memory
+
+Choose **On my screen**, type **Describe my screen**, or say **Take a screenshot**. Windows reads text on the device using its installed OCR languages. FreeFall discards the capture after processing it and encrypts the resulting note with the operating system’s protected storage. When a small local comparison capture matches an earlier layout, FreeFall can reuse its note. A changed screen is read again.
+
+Use **Settings → Privacy and limits** to require approval for each local capture. **Settings → Memory → Clear screen memory** deletes saved screen notes and Chrome control locations. FreeFall keeps images and notes out of provider requests, activity exports, and the release workflow.
+
 - **macOS.** Build the DMG on a Mac, then drag FreeFall into Applications. Allow **Screen Recording** and **Accessibility** under **System Settings → Privacy & Security** and reopen FreeFall. The macOS package is unsigned. Windows desktop input cannot control apps running as Administrator.
 
 ## Provider limits and privacy
 
-Use a Gemini key from a free-tier Google AI project and an OpenRouter key with free models. FreeFall requests OpenRouter providers with data collection denied. Gemini’s free tier can use prompts and screenshots to improve its models. FreeFall can see content in screenshots you share, so approve captures only when you’re comfortable sending the visible contents.
+Use a Gemini key from a free-tier Google AI project and an OpenRouter key with free models. FreeFall requests OpenRouter providers with data collection denied. The providers can receive task prompts, explicitly connected site or file data, and configured voice requests.
 
 FreeFall tries Gemini, its fallback model, and then eligible OpenRouter free models. You can reverse that order in Settings. During a task, FreeFall continues with the model that last answered and switches again if that model becomes unavailable. Gemini resets daily quotas at midnight Pacific and OpenRouter resets daily quota at midnight UTC. Settings shows requests made by FreeFall and known cooldowns. Both providers can also throttle requests for a minute or return a capacity error.
 

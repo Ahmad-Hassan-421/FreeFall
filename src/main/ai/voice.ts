@@ -15,6 +15,16 @@ const transcription = z.object({
     )
     .optional(),
 })
+const dedicatedTranscript = z.object({
+  steps: z
+    .array(
+      z.object({
+        type: z.string(),
+        content: z.array(z.object({ type: z.string(), text: z.string().optional() })).optional(),
+      }),
+    )
+    .optional(),
+})
 const speech = z.object({
   steps: z
     .array(
@@ -59,6 +69,30 @@ export class Voice {
 
   async transcribe(audio: ArrayBuffer, signal: AbortSignal, mimeType = 'audio/webm') {
     const data = Buffer.from(audio).toString('base64')
+    try {
+      const response = dedicatedTranscript.parse(
+        await this.request(
+          'interactions',
+          {
+            model: 'gemini-transcribe-1',
+            store: false,
+            input: [{ type: 'audio', mime_type: mimeType, data }],
+          },
+          signal,
+          4500,
+        ),
+      )
+      const transcript = response.steps
+        ?.filter((step) => step.type === 'model_output')
+        .flatMap((step) => step.content ?? [])
+        .filter((part) => part.type === 'text')
+        .map((part) => part.text ?? '')
+        .join('')
+        .trim()
+      return recognizedSpeech(transcript)
+    } catch {
+      signal.throwIfAborted()
+    }
     const response = await this.request(
       'models/gemini-3.5-flash-lite:generateContent',
       {
@@ -70,10 +104,14 @@ export class Voice {
           ],
         },
         contents: [{ parts: [{ inlineData: { mimeType, data } }] }],
-        generationConfig: { temperature: 0, maxOutputTokens: 1024 },
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 320,
+          thinkingConfig: { thinkingLevel: 'MINIMAL' },
+        },
       },
       signal,
-      18000,
+      12000,
     )
     const result = transcription.safeParse(response)
     const text = result.success
@@ -83,8 +121,7 @@ export class Voice {
           .join('')
           .trim()
       : undefined
-    if (!text || /^\[(?:silence|no speech)\][.!]?$/i.test(text)) return undefined
-    return text.slice(0, 12000)
+    return recognizedSpeech(text)
   }
 
   async speak(text: string, voice: Settings['replyVoice'], signal: AbortSignal) {
@@ -137,4 +174,9 @@ export class Voice {
     if (!audio?.startsWith('UklGR')) throw new Error('Gemini did not return playable audio.')
     return 'data:audio/wav;base64,' + audio
   }
+}
+
+function recognizedSpeech(text?: string) {
+  if (!text || /^\[(?:silence|no speech)\][.!]?$/i.test(text)) return undefined
+  return text.slice(0, 12000)
 }

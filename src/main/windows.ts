@@ -364,9 +364,7 @@ export class Windows {
                 active: light.active
                   ? {
                       ...light.active,
-                      actions: light.active.actions
-                        .slice(-6)
-                        .map((action) => ({ ...action, image: undefined })),
+                      actions: light.active.actions.slice(-6),
                     }
                   : undefined,
               },

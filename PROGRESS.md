@@ -84,3 +84,9 @@
 - Added a compact FreeFall voice panel and local pause detection. A session can execute several spoken commands without reopening the microphone.
 - On Windows, public Chrome navigation uses real pointer clicks on the browser toolbar and checks the focused address bar before submitting the typed address.
 - Verified two utterances in one Electron microphone session and real pointer clicks and typing in a disposable Chrome window.
+
+## 1.2.0 · Private screen notes and faster command routing
+
+- Routed “Open YouTube from my taskbar” to local Chrome controls and stopped repeated failed tool actions.
+- Removed stored legacy screenshot thumbnails. Windows reads new captures with local OCR, discards the images, and encrypts text notes and verified control locations in the user profile.
+- Added a quick layout comparison before reusing screen notes and a dedicated speech-to-text model with fallback. Gemini transcription still depends on network and provider latency.

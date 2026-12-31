@@ -18,6 +18,14 @@ export function directCommand(text: string): DirectCommand | undefined {
     .replace(/^(?:(?:can|could|would) you |please )+/i, '')
     .trim()
   if (
+    /^(?:show me |describe |what(?: is|'s) on )?(?:my |the )?(?:screen|desktop)[?.!]*$/i.test(command) ||
+    /^(?:take|capture) (?:a )?screenshot(?: of (?:my |the )?(?:screen|desktop|primary display))?(?: and (?:briefly )?describe (?:it|the screen))?[?.!]*$/i.test(
+      command,
+    )
+  ) {
+    return { name: 'screen_screenshot', input: {} }
+  }
+  if (
     /^(?:what(?: is|'s) (?:the )?(?:(?:current|local) )?time(?: is it)?|what time is it|tell me the time)[?.!]*$/i.test(
       command,
     )
@@ -43,6 +51,15 @@ export function directCommand(text: string): DirectCommand | undefined {
     .replace(/(?:,? please| (?:on my laptop|for me))?[!?]+$/i, '')
     .replace(/(?:,? please| on my laptop| for me)$/i, '')
     .trim()
+  const taskbarSite =
+    /^(?:the )?(youtube(?:\.com)?|google chrome|chrome),? (?:from|on|via|using) (?:my |the |windows )?(?:windows )?task[\s-]*bar[.!?]*$/i.exec(
+      fullTarget,
+    )
+  if (taskbarSite) {
+    return /^youtube/i.test(taskbarSite[1])
+      ? { name: 'open_url', input: { url: sites.youtube, browser: 'chrome' } }
+      : { name: 'open_app', input: { name: 'Google Chrome' } }
+  }
   const chromeAndSite =
     /^(?:(?:regular|main|signed-in) )?(?:google )?chrome,? (?:and(?: then)?|then)(?:,? (?:in|inside) (?:a |the )?new tab,?)? (?:open |go to |visit )(.+)$/i.exec(
       fullTarget,

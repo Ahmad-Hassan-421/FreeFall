@@ -35,7 +35,7 @@ export class UtteranceDetector {
     this.frames.push(frame)
     this.voiced += Number(voice)
     this.quiet = voice ? 0 : this.quiet + 1
-    if (this.quiet < 24 && this.frames.length < 624) return { speaking: true }
+    if (this.quiet < 20 && this.frames.length < 624) return { speaking: true }
     const audio =
       this.voiced >= 6
         ? wave(this.frames.slice(0, this.quiet > 5 ? -this.quiet + 5 : undefined))
